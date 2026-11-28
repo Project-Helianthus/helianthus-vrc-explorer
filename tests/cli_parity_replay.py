@@ -4,8 +4,10 @@ Usage:
     python tests/cli_parity_replay.py <source-root> <fixture-root> <case-id> <result-root>
 
 The process prepends ``<source-root>/src`` before importing Explorer, then invokes
-that tree's ``cli.app`` with Typer's ``CliRunner``. The case runs in a private copy
-of ``<fixture-root>``; cleanup deletes only output files that case creates there.
+that tree's ``cli.app`` with Typer's ``CliRunner``. The run stops when that source
+root has no Explorer package, or when the imported module file is outside it. The
+case runs in a private copy of ``<fixture-root>``; cleanup deletes only output
+files that case creates there.
 Relative fixture and output paths are the strings recorded in
 ``fixtures/parity/README.md``.
 """
@@ -81,14 +83,20 @@ def _invoke(app: Any, args: list[str]) -> Any:
 
 
 def _install_source(source_root: Path) -> dict[str, str]:
-    src = source_root / "src"
-    sys.path.insert(0, str(src))
+    root = source_root.resolve()
+    package_dir = root / "src" / "helianthus_vrc_explorer"
+    if not (package_dir / "__init__.py").is_file():
+        raise RuntimeError(f"source root has no Explorer package: {package_dir}")
+    sys.path.insert(0, str(root / "src"))
     import helianthus_vrc_explorer as package
 
+    module_file = Path(package.__file__).resolve()
+    if not module_file.is_relative_to(root):
+        raise RuntimeError(f"imported module is outside the source root: {module_file}")
     return {
-        "module_file": str(Path(package.__file__).resolve()),
+        "module_file": str(module_file),
         "version": package.__version__,
-        "source_root": str(source_root),
+        "source_root": str(root),
     }
 
 
