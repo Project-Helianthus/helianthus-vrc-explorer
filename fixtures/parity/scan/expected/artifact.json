@@ -1,0 +1,81 @@
+{
+  "meta": {
+    "destination_address": "0x15",
+    "device_info": {
+      "ebus_model": "BASV2",
+      "hardware_version": "1704",
+      "manufacturer": "Vaillant",
+      "marketing_name": "VRC 720f/2",
+      "model_number": "0020262148",
+      "serial_number": "<SERIAL_NUMBER_REDACTED>",
+      "software_version": "0507"
+    },
+    "dry_run_mode": "fixture_view",
+    "ebusd_host": "127.0.0.1",
+    "ebusd_port": 8888,
+    "identity": {
+      "device_id": "BASV2",
+      "manufacturer": "0xB5"
+    },
+    "incomplete": false,
+    "scan_duration_seconds": 0.0,
+    "scan_timestamp": "1970-01-01T00:00:00Z",
+    "schema_sources": [
+      "myvaillant_map:myvaillant_register_map.csv"
+    ],
+    "source_address": "0x31"
+  },
+  "operations": {
+    "0x02": {
+      "groups": {
+        "0x02": {
+          "descriptor_observed": 1.0,
+          "instances": {
+            "0x00": {
+              "registers": {
+                "0x000f": {
+                  "bundled_parameter_description": {
+                    "codec_provenance": "selector_qualified",
+                    "decoder_revision": "b524-description/v2",
+                    "description_opcode": "0x01",
+                    "group": "0x02",
+                    "instance": "0x00",
+                    "max": 4.0,
+                    "min": 0.10000000149011612,
+                    "profile": {
+                      "api_revision": 1.0,
+                      "api_version": 1.0,
+                      "controller_class_raw": "15",
+                      "controller_firmware_raw": "080500",
+                      "eid": "BASV2",
+                      "firmware": "SW 0507 / HW 1704",
+                      "hardware_raw_hex": "1704",
+                      "model": "Vaillant sensoCOMFORT RF (VRC 720f/2) 0020262148",
+                      "profile": "controller_b524",
+                      "profile_id": "basv2_sw0507_hw1704_api1",
+                      "software_raw_hex": "0507"
+                    },
+                    "profile_qualification": "mismatch",
+                    "qualification": "bundled",
+                    "read_opcode": "0x02",
+                    "register": "0x000f",
+                    "source": "read_only_observed_baseline",
+                    "step": 0.05000000074505806,
+                    "step_qualification": "decoded",
+                    "type": "EXP",
+                    "validation_scope": "format_range_and_step",
+                    "verification": "profile_unqualified",
+                    "width": 4
+                  },
+                  "raw_hex": "3412",
+                  "response_state": "active"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schema_version": "2.3"
+}

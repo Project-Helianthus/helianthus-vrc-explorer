@@ -1,0 +1,12 @@
+
+Scan Summary
+dst=0x15 duration=0.150s
+groups=1 registers=1 errors=0
+namespaces local (0x02)=1
+flags_access read_only_not_visible=0, read_only_visible=1, 
+writable_not_visible=0, writable_visible=0
+
+Local Devices (0x02)
+ Group  Name      Instances  Registers  Errors 
+ 0x02   Circuits  singleton          1       0 
+artifact=replay-trace/replay.json

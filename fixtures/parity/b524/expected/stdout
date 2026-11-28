@@ -1,0 +1,25 @@
+                                                                                
+ Usage: root b524 [OPTIONS] COMMAND [ARGS]...                                   
+                                                                                
+ Read B524 operation tables, edit offline, or apply a qualified timer change.   
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help  -h        Show this message and exit.                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ apply-operation             Preview an operation edit; --execute requires    │
+│                             native qualification and confirmation.           │
+│ read-timer                  Read one VRC700 timer day with OP03 ReadTimer.   │
+│ read-event                  Read one profile-qualified OP09 GetEvent table.  │
+│ read-event-setpoint         Read one profile-qualified OP0B GetEventSetPoint │
+│                             table.                                           │
+│ read-vr91                   Read the VRC700 remote-controller status block   │
+│                             with OP08 ReadVR91.                              │
+│ preview-set-event           Build an OP0A SetEvent payload without sending   │
+│                             it.                                              │
+│ preview-set-event-setpoint  Build an OP0C SetEventSetPoint payload without   │
+│                             sending it.                                      │
+│ preview-write-timer         Build an OP04 WriteTimer payload without sending │
+│                             it.                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+

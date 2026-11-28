@@ -52,6 +52,8 @@ Key scan UX flags:
 
 Contributors can verify the installed CLI, packaged data, and sanitized B524 replay inputs without
 hardware by following the [offline acceptance card](docs/offline-acceptance.md).
+Command-by-command comparisons with the released Explorer are listed under
+[CLI parity on replay fixtures](docs/offline-acceptance.md#cli-parity-on-replay-fixtures).
 
 Namespace contract for implementers:
 - [Shared evidence contract for 0.7](docs/shared-evidence-contract.md)

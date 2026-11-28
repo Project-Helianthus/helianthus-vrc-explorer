@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "b524",
+    "read-event",
+    "--profile",
+    "zone",
+    "--instance",
+    "2",
+    "--address",
+    "1",
+    "--weekday-code",
+    "0xff"
+  ],
+  "device_id": "BASV2",
+  "reply_hex": "03ff000648908fff"
+}

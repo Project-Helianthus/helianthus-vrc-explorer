@@ -147,3 +147,29 @@ commands as authorization to contact a live system. The
 [AdapterMux certification run](adaptermux-certification-run.md) is the operator procedure for
 Explorer as the external client of the gateway AdapterMux coexistence cells. It is separate from
 this offline card.
+
+## CLI parity on replay fixtures
+
+Every command below has an offline comparison with the Explorer released as tag `v0.6.2`.
+The comparison uses the committed replay fixtures under `fixtures/parity/` and does not contact an
+adapter, ebusd, a gateway, or a network endpoint. The released output stays in each case's
+`expected/` directory. `scan`, `replay-trace`, and `browse` differ from that output by the recorded
+difference under `fixtures/parity/`; those three comparisons are expected failures, and a new
+difference is a test failure. The operator's own hardware session records the one Explorer run on
+that hardware as a release level. It is not part of this offline card.
+
+| Command | Parity test |
+| --- | --- |
+| `scan` | `tests/test_cli_parity_scan.py` |
+| `replay-trace` | `tests/test_cli_parity_replay_trace.py` |
+| `discover` | `tests/test_cli_parity_discover.py` |
+| `browse` | `tests/test_cli_parity_browse.py` |
+| `b524` | `tests/test_cli_parity_b524.py` |
+| `b524 apply-operation` | `tests/test_cli_parity_b524_apply_operation.py` |
+| `b524 read-timer` | `tests/test_cli_parity_b524_read_timer.py` |
+| `b524 read-event` | `tests/test_cli_parity_b524_read_event.py` |
+| `b524 read-event-setpoint` | `tests/test_cli_parity_b524_read_event_setpoint.py` |
+| `b524 read-vr91` | `tests/test_cli_parity_b524_read_vr91.py` |
+| `b524 preview-write-timer` | `tests/test_cli_parity_b524_preview_write_timer.py` |
+| `b524 preview-set-event` | `tests/test_cli_parity_b524_preview_set_event.py` |
+| `b524 preview-set-event-setpoint` | `tests/test_cli_parity_b524_preview_set_event_setpoint.py` |

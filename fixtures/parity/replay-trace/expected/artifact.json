@@ -1,0 +1,74 @@
+{
+  "b524_operations": {
+    "event_setpoints": [],
+    "events": [],
+    "group_directory": [],
+    "parameter_descriptions": [],
+    "raw_write_history": [],
+    "register_constraints": [],
+    "register_tables": [],
+    "timer_programs": []
+  },
+  "meta": {
+    "destination_address": "0x15",
+    "incomplete": false,
+    "replay_trace": {
+      "exchanges": 1,
+      "format": "enhanced_v1",
+      "ignored_b524_exchanges": 0,
+      "limitations": [
+        "ENH/ENS trace format only",
+        "Only deterministically derivable payloads are reconstructed",
+        "No live identity probing is performed during replay"
+      ],
+      "lines": 4,
+      "source_path": "replay-trace/input.trace"
+    },
+    "scan_duration_seconds": 0.15,
+    "scan_timestamp": "2026-04-06T10:00:00Z",
+    "schema_sources": [
+      "replay_trace:enhanced_v1"
+    ],
+    "system_information": []
+  },
+  "operations": {
+    "0x02": {
+      "groups": {
+        "0x02": {
+          "descriptor_observed": 1.0,
+          "ii_max": "0x00",
+          "instances": {
+            "0x00": {
+              "present": true,
+              "registers": {
+                "0x0001": {
+                  "codec_provenance": "length_inferred",
+                  "ebusd_name": null,
+                  "enum_resolved_name": "DIRECT_HEATING_CIRCUIT",
+                  "error": null,
+                  "flags": 1,
+                  "flags_access": "read_only_visible",
+                  "myvaillant_name": "circuit_circuit_type",
+                  "raw_hex": "0100",
+                  "read_opcode": "0x02",
+                  "read_opcode_label": "GetParameter",
+                  "reply_hex": "010201000100",
+                  "reply_kind": "read_only_visible",
+                  "response_state": "active",
+                  "trace_seq": 1,
+                  "type": "UIN",
+                  "value": 1,
+                  "value_display": "1 (DIRECT_HEATING_CIRCUIT)",
+                  "value_label_qualification": "candidate_unqualified"
+                }
+              }
+            }
+          },
+          "name": "Circuits",
+          "rr_max": "0x0001"
+        }
+      }
+    }
+  },
+  "schema_version": "2.3"
+}

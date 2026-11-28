@@ -1,0 +1,21 @@
+addr=0x15 mf=0xB5 id=BASV2 sw=0507 hw=1704 model=0020262148 serial=21213400202621480000000001N7
+addr=0x30 mf=0xB5 id=VRC 720f/2 sw=0507 hw=1704 model=0020262148 serial=21213400202621480000000001N7
+VRC@0x15 B524 instances per group:
+GG=0x00 name=System desc=3 instances=1
+GG=0x01 name=Native Domestic Hot Water desc=3 instances=1
+GG=0x02 name=Circuits desc=1 instances=10/10
+GG=0x03 name=Zones desc=1 instances=2/11
+GG=0x04 name=Solar Circuit desc=6 instances=1
+GG=0x05 name=Solar Loaded Cylinder desc=nan instances=1
+GG=0x06 name=Device desc=1 instances=0/11
+GG=0x07 name=Generator desc=1 instances=0/11
+GG=0x08 name=DeltaT desc=0 instances=1
+GG=0x09 name=Ventilation desc=1 instances=0/11
+GG=0x0A name=Unknown desc=1 instances=0/11
+GG=0x0B name=Functional Modules (VR70) desc=0 instances=1
+GG=0x0C name=Functional Modules (VR71) desc=1 instances=1/11
+GG=0x0D name=Unknown desc=0 instances=1
+GG=0x0E name=Clock desc=0 instances=1
+GG=0x0F name=Base Stations desc=0 instances=1
+GG=0x10 name=Unknown desc=0 instances=1
+GG=0x11 name=Unknown desc=nan instances=1

@@ -1,0 +1,35 @@
+{
+  "availability": {
+    "live_write_available": false,
+    "opcode": 4,
+    "operation": "WriteTimer",
+    "reason": "OP04 requires external selector-specific VRC700 native qualification",
+    "state": "qualification_required"
+  },
+  "destination": "0x15",
+  "destination_address": 21,
+  "diff": [
+    {
+      "after_raw_hex": "00012490909090",
+      "before_raw_hex": "00002490909090",
+      "changed": true
+    }
+  ],
+  "expected_after_raw_hex": [
+    "00012490909090"
+  ],
+  "expected_before_raw_hex": [
+    "00002490909090"
+  ],
+  "live_send": false,
+  "opcode_hex": "0x04",
+  "operation": "WriteTimer",
+  "payload_hex": "0401000100012490909090",
+  "required_confirmation": "CONFIRM WriteTimer dst=0x15 selector=channel=dhw,instance=0,weekday=0 payload=0401000100012490909090 baseline=00002490909090 expected=00012490909090",
+  "schema_version": 1,
+  "selector": {
+    "channel": "dhw",
+    "instance": 0,
+    "weekday": 0
+  }
+}

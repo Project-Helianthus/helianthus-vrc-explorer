@@ -1,0 +1,3 @@
+# Released CLI text keeps its trailing spaces. cmp requires those bytes.
+b524/expected/stdout whitespace=-blank-at-eol
+replay-trace/expected/stderr whitespace=-blank-at-eol
