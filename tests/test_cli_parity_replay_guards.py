@@ -8,6 +8,7 @@ import pytest
 from tests.cli_parity_replay import (
     _assert_files_match,
     _capture_replay_trace,
+    _capture_scan,
     _cmp_status,
     _prepare_apply,
     _prepare_preview_set_event,
@@ -75,6 +76,52 @@ def test_preview_write_timer_factory_call_changes_output(
     assert _cmp_status(normalized / "stdout", expected) != 0
 
 
+def test_scan_capture_keeps_crlf_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work = tmp_path / "work"
+    out = work / "scan" / "out"
+    out.mkdir(parents=True)
+    json_payload = b'{"schema_version": "2.3"}\r\n'
+    html_payload = b"<html>\r\n<body>line</body>\r\n</html>\r\n"
+    (out / "b524_scan_0x15.json").write_bytes(json_payload)
+    (out / "b524_scan_0x15.html").write_bytes(html_payload)
+    monkeypatch.chdir(work)
+    result = tmp_path / "result"
+    state: dict[str, dict[str, str]] = {"produced": {}}
+    _capture_scan(result, state)
+    assert (result / "artifact.json").read_bytes() == json_payload
+    assert (result / "artifact.html").read_bytes() == html_payload
+
+
+def test_scan_captured_crlf_is_not_the_recorded_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    artifact = "b524_scan_0x15_1970-01-01T000000Z.json"
+    work = tmp_path / "work"
+    out = work / "scan" / "out"
+    out.mkdir(parents=True)
+    for source_name, dest_name in (
+        ("artifact.json", artifact),
+        ("artifact.html", "b524_scan_0x15_1970-01-01T000000Z.html"),
+    ):
+        original = (expected_dir / source_name).read_bytes()
+        assert b"\n" in original
+        assert b"\r\n" not in original
+        (out / dest_name).write_bytes(original.replace(b"\n", b"\r\n"))
+    monkeypatch.chdir(work)
+    result = tmp_path / "result"
+    _capture_scan(result, {"produced": {}})
+    for name in ("exit_code", "stdout", "stderr"):
+        (result / name).write_bytes((expected_dir / name).read_bytes())
+    (result / "meta.json").write_text(_scan_stderr_meta(artifact), encoding="utf-8")
+    normalized = normalize_result(result)
+    assert b"\r\n" in (normalized / "artifact.json").read_bytes()
+    assert b"\r\n" in (normalized / "artifact.html").read_bytes()
+    with pytest.raises(AssertionError, match="difference changed"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
 def test_replay_html_capture_keeps_crlf_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -139,6 +186,41 @@ def test_scan_stderr_clock_and_wrapped_path_normalize(tmp_path: Path) -> None:
     renormalized = normalize_result(result)
     assert renormalized.joinpath("stderr").read_bytes() != expected
     assert b"groups=9" in renormalized.joinpath("stderr").read_bytes()
+
+
+def _scan_stderr_meta(artifact: str) -> str:
+    return json.dumps(
+        {
+            "case_id": "scan",
+            "replacements": [],
+            "produced": {"artifact_name": artifact},
+        }
+    )
+
+
+def test_scan_stderr_wrong_artifact_directory_is_not_rewritten(tmp_path: Path) -> None:
+    repo = _repo()
+    expected_path = repo / "fixtures" / "parity" / "scan" / "expected" / "stderr"
+    expected = expected_path.read_bytes()
+    artifact = "b524_scan_0x15_1970-01-01T000000Z.json"
+    result = tmp_path / "result"
+    result.mkdir()
+    (result / "meta.json").write_text(_scan_stderr_meta(artifact), encoding="utf-8")
+    wrong = expected.replace(b"artifact=scan/out/", b"artifact=wrong-directory/", 1)
+    assert wrong != expected
+    (result / "stderr").write_bytes(wrong)
+    normalized = normalize_result(result)
+    assert b"wrong-directory/" in (normalized / "stderr").read_bytes()
+    assert _cmp_status(normalized / "stderr", expected_path) != 0
+    wrapped_absolute = "/var/folders/" + ("n" * 40) + f"/other-out/{artifact}"
+    wrapped_line = f"artifact={wrapped_absolute}"
+    wrapped = wrapped_line[:80] + "\n" + wrapped_line[80:]
+    raw = expected.decode("utf-8").replace(f"artifact=scan/out/{artifact}", wrapped, 1)
+    (result / "stderr").write_bytes(raw.encode("utf-8"))
+    renormalized = normalize_result(result)
+    body = renormalized.joinpath("stderr").read_bytes()
+    assert b"other-out/" in body
+    assert _cmp_status(renormalized / "stderr", expected_path) != 0
 
 
 def test_replay_absolute_artifact_stdout_is_not_rewritten(tmp_path: Path) -> None:

@@ -391,9 +391,9 @@ def _capture_scan(result_root: Path, state: dict[str, Any]) -> None:
     if len(json_files) != 1:
         return
     html_path = json_files[0].with_suffix(".html")
-    _write_text(result_root / "artifact.json", json_files[0].read_text(encoding="utf-8"))
+    _copy_file(json_files[0], result_root / "artifact.json")
     if html_path.exists():
-        _write_text(result_root / "artifact.html", html_path.read_text(encoding="utf-8"))
+        _copy_file(html_path, result_root / "artifact.html")
     state["produced"]["artifact_name"] = json_files[0].name
 
 
@@ -586,11 +586,29 @@ def execute(source_root: Path, fixture_root: Path, case_id: str, result_root: Pa
             os.chdir(previous)
 
 
+def _scan_out_filename_index(flat: str, artifact_name: str) -> int:
+    """Return the filename index when its directory is ``scan/out``.
+
+    The flattened value may be the relative directory or an absolute work path
+    whose last directory is ``scan/out``. Any other directory stays unchanged.
+    """
+
+    relative = f"{_SCAN_OUT}/{artifact_name}"
+    if flat.startswith(relative):
+        return len(_SCAN_OUT) + 1
+    directory = f"/{relative}"
+    position = flat.find(directory)
+    if position < 0:
+        return -1
+    return position + len(directory) - len(artifact_name)
+
+
 def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
-    """Rewrite the wall clock and unwrap the artifact path on scan standard error.
+    """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
     Rich wraps the absolute artifact path at the terminal width, so the path is
-    not always one contiguous string. The file name stays in the comparison.
+    not always one contiguous string. A path whose directory is not ``scan/out``
+    stays in the comparison.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
@@ -598,8 +616,8 @@ def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     start = text.rfind(marker)
     if start < 0 or not artifact_name:
         return text
-    flat = text[start:].replace("\r\n", "").replace("\n", "").replace("\r", "")
-    index = flat.find(artifact_name)
+    flat = text[start + len(marker) :].replace("\r\n", "").replace("\n", "").replace("\r", "")
+    index = _scan_out_filename_index(flat, artifact_name)
     if index < 0:
         return text
     remainder = flat[index + len(artifact_name) :]
