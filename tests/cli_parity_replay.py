@@ -17,6 +17,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 CASE_FILES: dict[str, tuple[str, ...]] = {
-    "scan": ("exit_code", "stdout", "artifact.json", "artifact.html"),
+    "scan": ("exit_code", "stdout", "stderr", "artifact.json", "artifact.html"),
     "replay-trace": ("exit_code", "stdout", "stderr", "artifact.json", "artifact.html"),
     "browse": ("exit_code", "stdout", "stderr", "handoff.json"),
     "discover": ("exit_code", "stdout", "stderr", "request_log.json"),
@@ -54,6 +55,8 @@ RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
 _SCAN_OUT = "scan/out"
 _TRACE_REL = "replay-trace/input.trace"
 _REPLAY_OUT = "replay-trace/replay.json"
+_SCAN_STARTED = "Started: 1970-01-01 00:00:00Z"
+_SCAN_STARTED_RE = re.compile(r"Started: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z")
 _BROWSE_REL = "browse/demo_browse.json"
 _PLAN_REL = "apply-operation/timer_edit.json"
 _RUN_ENV = {"COLUMNS": "80", "TERM": "dumb", "NO_COLOR": "1"}
@@ -336,8 +339,9 @@ def _prepare_scan(_fixture_root: Path, state: dict[str, Any]) -> None:
 
 def _prepare_replay_trace(_fixture_root: Path, state: dict[str, Any]) -> None:
     state["args"] = ["replay-trace", _TRACE_REL, "--output", _REPLAY_OUT]
+    # source_path is absolute because the trace argument resolves. The --output
+    # string is the scriptable stdout and is compared as recorded.
     state["replacements"].append([str(Path(_TRACE_REL).resolve()), _TRACE_REL])
-    state["replacements"].append([str(Path(_REPLAY_OUT).resolve()), _REPLAY_OUT])
 
 
 def _prepare_browse(_fixture_root: Path, state: dict[str, Any]) -> None:
@@ -582,24 +586,56 @@ def execute(source_root: Path, fixture_root: Path, case_id: str, result_root: Pa
             os.chdir(previous)
 
 
+def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
+    """Rewrite the wall clock and unwrap the artifact path on scan standard error.
+
+    Rich wraps the absolute artifact path at the terminal width, so the path is
+    not always one contiguous string. The file name stays in the comparison.
+    """
+
+    text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
+    marker = "artifact="
+    start = text.rfind(marker)
+    if start < 0 or not artifact_name:
+        return text
+    flat = text[start:].replace("\r\n", "").replace("\n", "").replace("\r", "")
+    index = flat.find(artifact_name)
+    if index < 0:
+        return text
+    remainder = flat[index + len(artifact_name) :]
+    ending = "\n" if text.endswith(("\n", "\r")) and not remainder.endswith("\n") else ""
+    return f"{text[:start]}artifact={_SCAN_OUT}/{artifact_name}{remainder}{ending}"
+
+
 def normalize_result(result_root: Path) -> Path:
     """Rewrite recorded absolute paths to the relative strings in the README."""
 
     meta = _read_json(result_root / "meta.json")
     replacements = sorted(meta["replacements"], key=lambda item: len(item[0]), reverse=True)
+    produced = meta.get("produced")
+    artifact_name = ""
+    if isinstance(produced, dict):
+        name_obj = produced.get("artifact_name")
+        if isinstance(name_obj, str):
+            artifact_name = name_obj
+    case_id = str(meta["case_id"])
     normalized = result_root / "normalized"
     if normalized.exists():
         for child in normalized.iterdir():
             child.unlink()
     normalized.mkdir(parents=True, exist_ok=True)
-    for name in CASE_FILES[_read_json(result_root / "meta.json")["case_id"]]:
+    for name in CASE_FILES[case_id]:
         source = result_root / name
         if not source.exists():
             continue
         text = _read_text_exact(source)
-        if name != "exit_code":
+        # replay-trace stdout is the recorded --output string. Rewriting an
+        # absolute artifact path there would hide a change to scriptable output.
+        if name != "exit_code" and not (case_id == "replay-trace" and name == "stdout"):
             for old, new in replacements:
                 text = text.replace(old, new)
+        if case_id == "scan" and name == "stderr":
+            text = _normalize_scan_stderr(text, artifact_name)
         _write_text(normalized / name, text)
     return normalized
 

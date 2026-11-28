@@ -17,10 +17,13 @@ package, or when the imported module file is outside that source root. It then c
 `cli.app` through Typer's `CliRunner` with `color=False`. The process environment is `COLUMNS=80`,
 `TERM=dumb`, and `NO_COLOR=1`. Relative paths below are relative to this directory.
 
-Before a byte comparison, two path strings are rewritten to those relative paths: the resolved
-`replay-trace` input stored in `meta.replay_trace.source_path` (and the same absolute string in the
-HTML report), and the resolved `scan/out` directory in `scan` standard output. No other field is
-rewritten. `schema_version` is not rewritten.
+Before a byte comparison, these recorded strings are rewritten. The resolved `replay-trace` input
+stored in `meta.replay_trace.source_path` (and the same absolute string in the HTML report) becomes
+`replay-trace/input.trace`. The resolved `scan/out` directory in `scan` standard output becomes
+`scan/out`. On `scan` standard error, the wall-clock `Started` value becomes
+`1970-01-01 00:00:00Z`, and the `artifact=` path, including when that path is wrapped, becomes
+`scan/out/` plus the artifact file name. The `replay-trace` `--output` path is not rewritten.
+`schema_version` is not rewritten.
 
 ## Observed differences
 
@@ -56,8 +59,8 @@ scan
 
 Injection: replace `cli._collect_scan_setup` with a function that returns
 `ScanSetup(preset="recommended", planner_ui="disabled", dry_run=True, output_dir=Path("scan/out"))`.
-No `--transport` value is passed. Compared files: exit status, standard output, `artifact.json`,
-and `artifact.html`.
+No `--transport` value is passed. Compared files: exit status, standard output, standard error,
+`artifact.json`, and `artifact.html`.
 
 ## `replay-trace`
 
