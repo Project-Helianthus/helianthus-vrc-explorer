@@ -697,11 +697,34 @@ def _relative_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     return None
 
 
+def _dotted_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+    """Return the bytes after ``./scan/out/<file>``.
+
+    Fixture-root replacement leaves ``./`` when a Rich wrap splits ``scan/out``
+    and the absolute directory is no longer one string. Single LFs inside that
+    path are wraps. A relative path that only ends in ``scan/out/<file>`` stays.
+    """
+
+    target = f"./{_SCAN_OUT}/{artifact_name}"
+    flat_chars: list[str] = []
+    for index, char in enumerate(tail):
+        if _is_wrap_lf(tail, index):
+            continue
+        flat_chars.append(char)
+        flat = "".join(flat_chars)
+        if flat == target:
+            return tail[index + 1 :]
+        if not target.startswith(flat):
+            return None
+    return None
+
+
 def _rewrite_scan_artifact_tail(tail: str, artifact_name: str) -> str | None:
     """Rewrite a scan artifact path to the recorded relative path.
 
     A CR still selects the recorded line ending. Without a CR, only single-LF
-    wraps inside an absolute path or inside the filename are removed.
+    wraps inside an absolute path, inside ``./scan/out/<file>``, or inside the
+    filename are removed.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
@@ -718,6 +741,8 @@ def _rewrite_scan_artifact_tail(tail: str, artifact_name: str) -> str | None:
     if suffix is None:
         suffix = _relative_scan_artifact_suffix(tail, artifact_name)
     if suffix is None:
+        suffix = _dotted_scan_artifact_suffix(tail, artifact_name)
+    if suffix is None:
         return None
     return f"{relative}{suffix}"
 
@@ -725,12 +750,12 @@ def _rewrite_scan_artifact_tail(tail: str, artifact_name: str) -> str | None:
 def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
-    Rich wraps a long absolute artifact path at the terminal width. After the
-    absolute directory is replaced, that wrap can sit inside the filename. A LF
-    that splits the short directory ``scan/out``, and a blank line after the
-    artifact line, stay in the stream. A relative path that does not start with
-    ``scan/out``, including one that only ends in that suffix, stays unchanged.
-    A CR after the final ``artifact=`` stays in the line ending.
+    Rich wraps a long absolute artifact path at the terminal width. Replacing
+    the fixture root first can leave ``./`` when that wrap splits ``scan/out``.
+    A LF that splits the short directory ``scan/out`` with no ``./``, and a
+    blank line after the artifact line, stay in the stream. A relative path
+    that does not flatten to ``scan/out/<file>`` or ``./scan/out/<file>`` stays
+    unchanged. A CR after the final ``artifact=`` stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)

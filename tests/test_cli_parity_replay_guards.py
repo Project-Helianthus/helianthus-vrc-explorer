@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from io import StringIO
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner, Result
 
 from tests.cli_parity_replay import (
@@ -192,11 +194,14 @@ def test_scan_stderr_clock_and_wrapped_path_normalize(tmp_path: Path) -> None:
     assert b"groups=9" in renormalized.joinpath("stderr").read_bytes()
 
 
-def _scan_stderr_meta(artifact: str) -> str:
+def _scan_stderr_meta(
+    artifact: str,
+    replacements: list[list[str]] | None = None,
+) -> str:
     return json.dumps(
         {
             "case_id": "scan",
-            "replacements": [],
+            "replacements": [] if replacements is None else replacements,
             "produced": {"artifact_name": artifact},
         }
     )
@@ -356,7 +361,11 @@ def test_crlf_stdout_and_stderr_mismatch_committed_fixtures(tmp_path: Path) -> N
 _SCAN_ARTIFACT = "b524_scan_0x15_1970-01-01T000000Z.json"
 
 
-def _scan_stderr_comparison(tmp_path: Path, stderr: bytes) -> tuple[list[str], bytes]:
+def _scan_stderr_comparison(
+    tmp_path: Path,
+    stderr: bytes,
+    replacements: list[list[str]] | None = None,
+) -> tuple[list[str], bytes]:
     repo = _repo()
     expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
     result = tmp_path / "result"
@@ -364,11 +373,87 @@ def _scan_stderr_comparison(tmp_path: Path, stderr: bytes) -> tuple[list[str], b
     for name in CASE_FILES["scan"]:
         payload = stderr if name == "stderr" else (expected_dir / name).read_bytes()
         (result / name).write_bytes(payload)
-    (result / "meta.json").write_text(_scan_stderr_meta(_SCAN_ARTIFACT), encoding="utf-8")
+    (result / "meta.json").write_text(
+        _scan_stderr_meta(_SCAN_ARTIFACT, replacements),
+        encoding="utf-8",
+    )
     normalized = normalize_result(result)
     missing, unequal = _classify_outputs("scan", normalized, expected_dir)
     assert missing == []
     return unequal, (normalized / "stderr").read_bytes()
+
+
+def _rich_artifact_line(path: str) -> str:
+    """Render one artifact line the way the scan summary does, at 80 columns.
+
+    Color and highlighting stay off, matching the parity run. The width still
+    wraps a long path, and that wrap is a plain line feed.
+    """
+
+    buffer = StringIO()
+    console = Console(
+        file=buffer,
+        width=80,
+        force_terminal=True,
+        color_system=None,
+        highlight=False,
+        markup=False,
+    )
+    console.print(f"artifact={path}", style="dim")
+    return buffer.getvalue()
+
+
+def test_scan_stderr_rich_wrap_inside_scan_out_matches_after_replacements(
+    tmp_path: Path,
+) -> None:
+    """A Rich wrap inside ``scan/out`` still matches after both scan replacements.
+
+    The helper replaces the absolute ``scan/out`` directory, then the fixture
+    root with ``.``. At 80 columns that wrap can split ``scan/out``, so only
+    the fixture-root replacement matches and the path is ``./scan/ou\\nt/<file>``.
+    An empty replacement list leaves the absolute path and misses this case.
+    A relative prefix before ``scan/out`` still mismatches.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    root_prefix = "/var/folders/"
+    # These lengths put column 80 inside ``scan/out`` for this artifact name.
+    for length in range(63, 70):
+        fixture_root = root_prefix + ("n" * (length - len(root_prefix)))
+        scan_out = f"{fixture_root}/scan/out"
+        rendered = _rich_artifact_line(f"{scan_out}/{_SCAN_ARTIFACT}")
+        assert "/scan/out/" not in rendered
+        assert fixture_root in rendered
+        dotted = rendered.replace(scan_out, "scan/out").replace(fixture_root, ".")
+        assert dotted.startswith("artifact=./")
+        assert "/scan/out/" not in dotted
+        if length == 63:
+            assert "scan/ou\nt/" in dotted
+        raw = expected.replace(recorded, rendered, 1)
+        replacements = [[scan_out, "scan/out"], [fixture_root, "."]]
+        unequal, body = _scan_stderr_comparison(
+            tmp_path / f"len{length}", raw.encode(), replacements
+        )
+        assert unequal == [], length
+        assert body == expected.encode(), length
+
+    fixture_root = root_prefix + ("n" * (63 - len(root_prefix)))
+    scan_out = f"{fixture_root}/scan/out"
+    rendered = _rich_artifact_line(f"{scan_out}/{_SCAN_ARTIFACT}")
+    wrong = rendered.replace("scan/ou\nt/", "other-prefix/scan/ou\nt/", 1)
+    raw = expected.replace(recorded, wrong, 1)
+    unequal, body = _scan_stderr_comparison(
+        tmp_path / "prefix",
+        raw.encode(),
+        [[scan_out, "scan/out"], [fixture_root, "."]],
+    )
+    assert unequal == ["stderr"]
+    assert b"other-prefix/scan/ou\nt/" in body
 
 
 def test_scan_stderr_relative_prefix_before_scan_out_is_not_exact(tmp_path: Path) -> None:
