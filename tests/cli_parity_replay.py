@@ -53,6 +53,12 @@ RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
 }
 
 _SCAN_OUT = "scan/out"
+# ASCII characters always allowed in a scan artifact path. A space or a
+# non-ASCII temporary-directory character is allowed too. A colon belongs to
+# a later diagnostic and cannot continue a wrapped path.
+_ARTIFACT_PATH_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/"
+)
 _TRACE_REL = "replay-trace/input.trace"
 _REPLAY_OUT = "replay-trace/replay.json"
 _SCAN_STARTED = "Started: 1970-01-01 00:00:00Z"
@@ -423,9 +429,19 @@ def _capture_discover(result_root: Path, state: dict[str, Any]) -> None:
     )
 
 
+def _captured_stream_text(invoked: Any, payload: bytes) -> str:
+    """Decode one captured stream without translating CRLF to LF.
+
+    Typer's stdout and stderr text properties replace a CRLF pair with LF
+    before a caller can read them. The bytes keep the endings the command wrote.
+    """
+
+    return payload.decode(invoked.runner.charset, "replace")
+
+
 def _store_invocation(result_root: Path, invoked: Any) -> int:
-    stdout = invoked.stdout or ""
-    stderr = invoked.stderr or ""
+    stdout = _captured_stream_text(invoked, invoked.stdout_bytes)
+    stderr = _captured_stream_text(invoked, invoked.stderr_bytes)
     if invoked.exception is not None and not stderr:
         stderr = "".join(traceback.format_exception(invoked.exception))
     _write_text(result_root / "stdout", stdout)
@@ -590,12 +606,17 @@ def _scan_out_filename_index(flat: str, artifact_name: str) -> int:
     """Return the filename index when its directory is ``scan/out``.
 
     The flattened value may be the relative directory or an absolute work path
-    whose last directory is ``scan/out``. Any other directory stays unchanged.
+    whose last directory is ``scan/out``. A relative path with another prefix,
+    such as ``wrong-relative/scan/out/<file>``, stays unchanged.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
     if flat.startswith(relative):
         return len(_SCAN_OUT) + 1
+    # ``find`` would also accept a relative suffix. Only an absolute path may
+    # carry directories in front of ``scan/out``.
+    if not flat.startswith("/"):
+        return -1
     directory = f"/{relative}"
     position = flat.find(directory)
     if position < 0:
@@ -603,12 +624,189 @@ def _scan_out_filename_index(flat: str, artifact_name: str) -> int:
     return position + len(directory) - len(artifact_name)
 
 
-def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
+def _scan_artifact_ending(tail: str) -> str:
+    """Keep a CR written after ``artifact=``.
+
+    Wrapping newlines are removed so the directory can be compared. Restoring
+    LF for a CR in that tail makes stderr match the committed fixture.
+    """
+
+    if "\r" not in tail:
+        return "\n" if tail.endswith("\n") else ""
+    if tail.endswith("\n"):
+        return "\r\n"
+    return "\r"
+
+
+def _is_wrap_lf(text: str, index: int) -> bool:
+    """True when ``text[index]`` is one LF continuing a path, not a blank line."""
+
+    if text[index] != "\n":
+        return False
+    if index > 0 and text[index - 1] == "\n":
+        return False
+    return index + 1 >= len(text) or text[index + 1] != "\n"
+
+
+def _is_artifact_path_char(char: str) -> bool:
+    """True for one character of a scan artifact path.
+
+    A temporary directory may contain a space or a non-ASCII character. A
+    colon still starts a later diagnostic, so it cannot continue the path.
+    """
+
+    if char in _ARTIFACT_PATH_CHARS or char == " ":
+        return True
+    return ord(char) > 127
+
+
+def _joined_other_json(flat: str, directory: str) -> bool:
+    """True when ``flat`` holds another ``.json`` name before the scan artifact."""
+
+    if flat.endswith(directory):
+        return ".json" in flat[: -len(directory)]
+    return ".json" in flat
+
+
+def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+    """Return the bytes after an absolute ``scan/out`` filename.
+
+    Single LFs before that filename ends are wraps of a long absolute path,
+    including a Rich wrap inside a temporary directory that contains a space
+    or a non-ASCII character. A colon ends the candidate, so a later warning
+    is not joined. A LF after another ``.json`` name is a separate line, not
+    a wrap. The suffix keeps the line ending and any later line, including a
+    blank line. ``None`` means ``tail`` is not that absolute path.
+    """
+
+    directory = f"/{_SCAN_OUT}/{artifact_name}"
+    flat_chars: list[str] = []
+    for index, char in enumerate(tail):
+        if _is_wrap_lf(tail, index):
+            if "".join(flat_chars).endswith(".json"):
+                return None
+            continue
+        if not _is_artifact_path_char(char):
+            return None
+        flat_chars.append(char)
+        if flat_chars[0] != "/":
+            return None
+        flat = "".join(flat_chars)
+        position = flat.find(directory)
+        if position >= 0 and len(flat) == position + len(directory):
+            if _joined_other_json(flat, directory):
+                return None
+            return tail[index + 1 :]
+    return None
+
+
+def _relative_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+    """Return the bytes after a short ``scan/out`` filename.
+
+    ``scan/out`` itself stays contiguous, so a LF in ``scan/\\nout`` is kept.
+    A LF inside the filename is the wrap left after the absolute directory is
+    replaced, and a blank line after the filename stays in the suffix.
+    """
+
+    if not tail.startswith(_SCAN_OUT):
+        return None
+    rest = tail[len(_SCAN_OUT) :]
+    index = 0
+    while index < len(rest) and _is_wrap_lf(rest, index):
+        index += 1
+    if index >= len(rest) or rest[index] != "/":
+        return None
+    index += 1
+    flat_chars: list[str] = []
+    while index < len(rest):
+        if _is_wrap_lf(rest, index):
+            index += 1
+            continue
+        flat_chars.append(rest[index])
+        flat = "".join(flat_chars)
+        if flat == artifact_name:
+            return rest[index + 1 :]
+        if not artifact_name.startswith(flat):
+            return None
+        index += 1
+    return None
+
+
+def _dotted_scan_artifact_suffix(
+    tail: str, artifact_name: str, *, allow_split_directory: bool
+) -> str | None:
+    """Return the bytes after ``./scan/out/<file>`` written by root replacement.
+
+    Fixture-root replacement leaves ``./`` when a Rich wrap splits ``scan/out``
+    and the absolute directory is no longer one string. That split is a wrap
+    only when the replacement wrote the ``./``. A literal ``./scan/out/<file>``
+    with no such replacement stays as written, including a contiguous path.
+    """
+
+    if not allow_split_directory:
+        return None
+    target = f"./{_SCAN_OUT}/{artifact_name}"
+    flat_chars: list[str] = []
+    for index, char in enumerate(tail):
+        if _is_wrap_lf(tail, index):
+            continue
+        flat_chars.append(char)
+        flat = "".join(flat_chars)
+        if flat == target:
+            return tail[index + 1 :]
+        if not target.startswith(flat):
+            return None
+    return None
+
+
+def _rewrite_scan_artifact_tail(
+    tail: str, artifact_name: str, *, allow_dotted_directory_wrap: bool
+) -> str | None:
+    """Rewrite a scan artifact path to the recorded relative path.
+
+    A CR still selects the recorded line ending. Without a CR, only single-LF
+    wraps inside an absolute path, inside ``./scan/out/<file>`` after a
+    fixture-root replacement, or inside the filename are removed. A literal
+    ``./scan/out/<file>`` with no fixture-root replacement stays as written.
+    """
+
+    relative = f"{_SCAN_OUT}/{artifact_name}"
+    if "\r" in tail:
+        flat = tail.replace("\r\n", "").replace("\n", "").replace("\r", "")
+        if not flat.startswith("/"):
+            return None
+        index = _scan_out_filename_index(flat, artifact_name)
+        if index < 0:
+            return None
+        remainder = flat[index + len(artifact_name) :]
+        return f"{relative}{remainder}{_scan_artifact_ending(tail)}"
+    suffix = _absolute_scan_artifact_suffix(tail, artifact_name)
+    if suffix is None:
+        suffix = _relative_scan_artifact_suffix(tail, artifact_name)
+    if suffix is None:
+        suffix = _dotted_scan_artifact_suffix(
+            tail,
+            artifact_name,
+            allow_split_directory=allow_dotted_directory_wrap,
+        )
+    if suffix is None:
+        return None
+    return f"{relative}{suffix}"
+
+
+def _normalize_scan_stderr(
+    text: str, artifact_name: str, *, allow_dotted_directory_wrap: bool
+) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
-    Rich wraps the absolute artifact path at the terminal width, so the path is
-    not always one contiguous string. A path whose directory is not ``scan/out``
-    stays in the comparison.
+    Rich wraps a long absolute artifact path at the terminal width, including
+    inside a temporary directory that contains a space or a non-ASCII
+    character. Replacing the fixture root can leave ``./`` when that wrap
+    splits ``scan/out``. A LF that splits the short directory ``scan/out``
+    stays. A literal ``./scan/out`` stays when no absolute fixture root was
+    replaced. A blank line after the artifact line stays. A later warning is
+    not part of the path. A separate line after another ``.json`` path is not
+    a wrap. A CR after the final ``artifact=`` stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
@@ -616,13 +814,29 @@ def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     start = text.rfind(marker)
     if start < 0 or not artifact_name:
         return text
-    flat = text[start + len(marker) :].replace("\r\n", "").replace("\n", "").replace("\r", "")
-    index = _scan_out_filename_index(flat, artifact_name)
-    if index < 0:
+    rewritten = _rewrite_scan_artifact_tail(
+        text[start + len(marker) :],
+        artifact_name,
+        allow_dotted_directory_wrap=allow_dotted_directory_wrap,
+    )
+    if rewritten is None:
         return text
-    remainder = flat[index + len(artifact_name) :]
-    ending = "\n" if text.endswith(("\n", "\r")) and not remainder.endswith("\n") else ""
-    return f"{text[:start]}artifact={_SCAN_OUT}/{artifact_name}{remainder}{ending}"
+    return f"{text[:start]}artifact={rewritten}"
+
+
+def _apply_replacements(text: str, replacements: list[list[str]]) -> tuple[str, bool]:
+    """Apply path replacements and report an absolute root rewritten to ``.``.
+
+    The root is still present when a wrap splits ``scan/out``, and replacing it
+    leaves ``./``. A literal ``./`` with no such replacement is not that wrap.
+    """
+
+    dotted = False
+    for old, new in replacements:
+        if new == "." and old.startswith("/") and old in text:
+            dotted = True
+        text = text.replace(old, new)
+    return text, dotted
 
 
 def normalize_result(result_root: Path) -> Path:
@@ -649,11 +863,15 @@ def normalize_result(result_root: Path) -> Path:
         text = _read_text_exact(source)
         # replay-trace stdout is the recorded --output string. Rewriting an
         # absolute artifact path there would hide a change to scriptable output.
+        allow_dotted_directory_wrap = False
         if name != "exit_code" and not (case_id == "replay-trace" and name == "stdout"):
-            for old, new in replacements:
-                text = text.replace(old, new)
+            text, allow_dotted_directory_wrap = _apply_replacements(text, replacements)
         if case_id == "scan" and name == "stderr":
-            text = _normalize_scan_stderr(text, artifact_name)
+            text = _normalize_scan_stderr(
+                text,
+                artifact_name,
+                allow_dotted_directory_wrap=allow_dotted_directory_wrap,
+            )
         _write_text(normalized / name, text)
     return normalized
 
