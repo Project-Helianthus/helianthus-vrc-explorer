@@ -684,3 +684,109 @@ def test_scan_stderr_dotted_directory_newline_without_root_replacement_is_not_ex
     assert body != expected
     with pytest.raises(AssertionError, match="stderr cmp exit 1"):
         _assert_files_match("scan", normalized, expected_dir)
+
+
+def _assert_wrapped_root_matches(tmp_path: Path, fixture_root: str, needle: str) -> None:
+    """A Rich wrap that splits ``fixture_root`` still matches the golden stderr."""
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    scan_out = f"{fixture_root}/scan/out"
+    rendered = _rich_artifact_line(f"{scan_out}/{_SCAN_ARTIFACT}")
+    assert needle in rendered
+    assert fixture_root not in rendered
+    assert scan_out not in rendered
+    raw = expected.replace(recorded, rendered, 1)
+    unequal, body = _scan_stderr_comparison(
+        tmp_path,
+        raw.encode("utf-8"),
+        [[scan_out, "scan/out"], [fixture_root, "."]],
+    )
+    assert unequal == []
+    assert body == expected.encode("utf-8")
+
+
+def test_scan_stderr_space_in_wrapped_fixture_root_matches(tmp_path: Path) -> None:
+    """A space in the temporary directory still normalizes when Rich wraps the root.
+
+    The wrap splits the root, so neither recorded replacement is a contiguous
+    substring. The absolute path, including the space, still matches.
+    """
+
+    fixture_root = "/var/folders/ab/My Temp/" + ("n" * 40) + "/cli-parity-abcdefgh/fixture"
+    assert " " in fixture_root
+    _assert_wrapped_root_matches(tmp_path / "space", fixture_root, " ")
+
+
+def test_scan_stderr_non_ascii_wrapped_fixture_root_matches(tmp_path: Path) -> None:
+    """A non-ASCII temporary directory still normalizes when Rich wraps the root.
+
+    The root is ``/tmp/é/``, one hundred ``n`` characters, and
+    ``/cli-parity-abcdefgh/fixture``, wrapped at column 80. Neither replacement
+    matches the split root. An ASCII-only path check would leave the absolute
+    path in stderr.
+    """
+
+    fixture_root = "/tmp/\u00e9/" + ("n" * 100) + "/cli-parity-abcdefgh/fixture"
+    assert "\u00e9" in fixture_root
+    _assert_wrapped_root_matches(tmp_path / "accent", fixture_root, "\u00e9")
+
+
+def test_scan_stderr_literal_dot_slash_without_replacement_is_not_exact(tmp_path: Path) -> None:
+    """Literal ``artifact=./scan/out/<file>`` mismatches when no root was replaced.
+
+    The ``./`` is a CLI change from ``scan/out/<file>``, not the residue of a
+    fixture-root replacement. Unwrapping it would keep the recorded scan failure.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    raw = text.replace("artifact=scan/out/", "artifact=./scan/out/", 1)
+    assert raw != text
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "dotted", raw.encode("utf-8")
+    )
+    assert b"artifact=./scan/out/" in body
+    assert unequal == ["stderr"]
+    assert body != expected
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_separate_line_after_wrong_artifact_is_not_exact(tmp_path: Path) -> None:
+    """A later scan/out path does not erase ``artifact=/tmp/wrong.json``.
+
+    Joining the short line ``/tmp/scan/out/<file>`` onto that wrong path returns
+    the golden stderr and hides both the wrong path and the extra output. A
+    space before the second path is the same join.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    second = f"/tmp/scan/out/{_SCAN_ARTIFACT}\n"
+    variants = (
+        ("line", f"artifact=/tmp/wrong.json\n{second}"),
+        ("space", f"artifact=/tmp/wrong.json {second}"),
+    )
+    for label, replacement in variants:
+        raw = text.replace(recorded, replacement, 1)
+        assert raw != text, label
+        unequal, body, normalized = _compare_captured_scan_stderr(
+            tmp_path / label, raw.encode("utf-8")
+        )
+        assert b"artifact=/tmp/wrong.json" in body, label
+        assert second.encode("utf-8") in body, label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", normalized, expected_dir)

@@ -53,8 +53,9 @@ RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
 }
 
 _SCAN_OUT = "scan/out"
-# A scan artifact path uses these characters. A space or colon belongs to a
-# later diagnostic, so it cannot continue a wrapped path.
+# ASCII characters always allowed in a scan artifact path. A space or a
+# non-ASCII temporary-directory character is allowed too. A colon belongs to
+# a later diagnostic and cannot continue a wrapped path.
 _ARTIFACT_PATH_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/"
 )
@@ -647,22 +648,45 @@ def _is_wrap_lf(text: str, index: int) -> bool:
     return index + 1 >= len(text) or text[index + 1] != "\n"
 
 
+def _is_artifact_path_char(char: str) -> bool:
+    """True for one character of a scan artifact path.
+
+    A temporary directory may contain a space or a non-ASCII character. A
+    colon still starts a later diagnostic, so it cannot continue the path.
+    """
+
+    if char in _ARTIFACT_PATH_CHARS or char == " ":
+        return True
+    return ord(char) > 127
+
+
+def _joined_other_json(flat: str, directory: str) -> bool:
+    """True when ``flat`` holds another ``.json`` name before the scan artifact."""
+
+    if flat.endswith(directory):
+        return ".json" in flat[: -len(directory)]
+    return ".json" in flat
+
+
 def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     """Return the bytes after an absolute ``scan/out`` filename.
 
-    Single LFs before that filename ends are wraps of a long absolute path.
-    A character that cannot appear in the path ends the candidate, so a later
-    warning is not joined onto a wrong artifact path. The suffix keeps the
-    line ending and any later line, including a blank line. ``None`` means
-    ``tail`` is not that absolute path.
+    Single LFs before that filename ends are wraps of a long absolute path,
+    including a Rich wrap inside a temporary directory that contains a space
+    or a non-ASCII character. A colon ends the candidate, so a later warning
+    is not joined. A LF after another ``.json`` name is a separate line, not
+    a wrap. The suffix keeps the line ending and any later line, including a
+    blank line. ``None`` means ``tail`` is not that absolute path.
     """
 
     directory = f"/{_SCAN_OUT}/{artifact_name}"
     flat_chars: list[str] = []
     for index, char in enumerate(tail):
         if _is_wrap_lf(tail, index):
+            if "".join(flat_chars).endswith(".json"):
+                return None
             continue
-        if char not in _ARTIFACT_PATH_CHARS:
+        if not _is_artifact_path_char(char):
             return None
         flat_chars.append(char)
         if flat_chars[0] != "/":
@@ -670,6 +694,8 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
         flat = "".join(flat_chars)
         position = flat.find(directory)
         if position >= 0 and len(flat) == position + len(directory):
+            if _joined_other_json(flat, directory):
+                return None
             return tail[index + 1 :]
     return None
 
@@ -709,19 +735,16 @@ def _relative_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
 def _dotted_scan_artifact_suffix(
     tail: str, artifact_name: str, *, allow_split_directory: bool
 ) -> str | None:
-    """Return the bytes after ``./scan/out/<file>``.
+    """Return the bytes after ``./scan/out/<file>`` written by root replacement.
 
     Fixture-root replacement leaves ``./`` when a Rich wrap splits ``scan/out``
     and the absolute directory is no longer one string. That split is a wrap
-    only when the replacement wrote the ``./``. Otherwise ``scan/out`` stays
-    contiguous, and a LF in ``./scan/\\nout`` is kept. A contiguous
-    ``./scan/out/<file>`` still unwraps.
+    only when the replacement wrote the ``./``. A literal ``./scan/out/<file>``
+    with no such replacement stays as written, including a contiguous path.
     """
 
     if not allow_split_directory:
-        if not tail.startswith("./"):
-            return None
-        return _relative_scan_artifact_suffix(tail[2:], artifact_name)
+        return None
     target = f"./{_SCAN_OUT}/{artifact_name}"
     flat_chars: list[str] = []
     for index, char in enumerate(tail):
@@ -743,7 +766,8 @@ def _rewrite_scan_artifact_tail(
 
     A CR still selects the recorded line ending. Without a CR, only single-LF
     wraps inside an absolute path, inside ``./scan/out/<file>`` after a
-    fixture-root replacement, or inside the filename are removed.
+    fixture-root replacement, or inside the filename are removed. A literal
+    ``./scan/out/<file>`` with no fixture-root replacement stays as written.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
@@ -775,12 +799,14 @@ def _normalize_scan_stderr(
 ) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
-    Rich wraps a long absolute artifact path at the terminal width. Replacing
-    the fixture root can leave ``./`` when that wrap splits ``scan/out``. A LF
-    that splits the short directory ``scan/out`` stays, including a literal
-    ``./scan/\\nout`` when no absolute fixture root was replaced. A blank line
-    after the artifact line stays. A later warning is not part of the path.
-    A CR after the final ``artifact=`` stays in the line ending.
+    Rich wraps a long absolute artifact path at the terminal width, including
+    inside a temporary directory that contains a space or a non-ASCII
+    character. Replacing the fixture root can leave ``./`` when that wrap
+    splits ``scan/out``. A LF that splits the short directory ``scan/out``
+    stays. A literal ``./scan/out`` stays when no absolute fixture root was
+    replaced. A blank line after the artifact line stays. A later warning is
+    not part of the path. A separate line after another ``.json`` path is not
+    a wrap. A CR after the final ``artifact=`` stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
