@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "destination_address": 21,
+  "operation": "WriteTimer",
+  "selector": {
+    "channel": "dhw",
+    "instance": 0,
+    "weekday": 0
+  },
+  "values": [
+    [
+      1,
+      36
+    ],
+    null,
+    null
+  ],
+  "expected_before_raw_hex": [
+    "00002490909090"
+  ]
+}

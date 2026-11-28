@@ -1,0 +1,21 @@
+--- tag/artifact.json
++++ head/artifact.json
+@@ -48,10 +48,10 @@
+                   "error": null,
+                   "flags": 1,
+                   "flags_access": "read_only_visible",
+-                  "myvaillant_name": "circuit_circuit_type",
+                   "raw_hex": "0100",
+                   "read_opcode": "0x02",
+                   "read_opcode_label": "GetParameter",
++                  "register_name": "circuit_circuit_type",
+                   "reply_hex": "010201000100",
+                   "reply_kind": "read_only_visible",
+                   "response_state": "active",
+@@ -70,5 +70,5 @@
+       }
+     }
+   },
+-  "schema_version": "2.3"
++  "schema_version": "2.5"
+ }

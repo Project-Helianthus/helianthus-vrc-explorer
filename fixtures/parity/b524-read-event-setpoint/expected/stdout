@@ -1,0 +1,62 @@
+{
+  "decode_qualification": "schema_unqualified",
+  "destination": "0x15",
+  "opcode": "0x0B",
+  "operation": "GetEventSetPoint",
+  "reply": {
+    "decoded": {
+      "parameter_config": 0,
+      "raw_hex": "00fdfeff00010203",
+      "values": [
+        {
+          "raw": 253,
+          "state": "enable",
+          "temperature_c": null
+        },
+        {
+          "raw": 254,
+          "state": "disable",
+          "temperature_c": null
+        },
+        {
+          "raw": 255,
+          "state": "replacement",
+          "temperature_c": null
+        },
+        {
+          "raw": 0,
+          "state": null,
+          "temperature_c": null
+        },
+        {
+          "raw": 1,
+          "state": null,
+          "temperature_c": null
+        },
+        {
+          "raw": 2,
+          "state": null,
+          "temperature_c": null
+        },
+        {
+          "raw": 3,
+          "state": null,
+          "temperature_c": null
+        }
+      ]
+    },
+    "length": 8,
+    "raw_hex": "00fdfeff00010203"
+  },
+  "request": {
+    "attempts": 1,
+    "payload_hex": "0b01000100",
+    "selector": {
+      "address": 1,
+      "instance": 0,
+      "profile": "dhw",
+      "weekday_code": 0
+    }
+  },
+  "selector_correlation": "request_context"
+}

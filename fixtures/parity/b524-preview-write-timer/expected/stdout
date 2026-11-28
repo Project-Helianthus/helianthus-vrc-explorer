@@ -1,0 +1,7 @@
+{
+  "live_send": false,
+  "mutative": true,
+  "opcode": "0x04",
+  "operation": "WriteTimer",
+  "payload_hex": "0401000100909090909090"
+}

@@ -1,0 +1,7 @@
+{
+  "live_send": false,
+  "mutative": true,
+  "opcode": "0x0C",
+  "operation": "SetEventSetPoint",
+  "payload_hex": "0c00000100ff010203040506"
+}

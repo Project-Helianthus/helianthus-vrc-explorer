@@ -1,0 +1,882 @@
+[
+  {
+    "call": "send_proto",
+    "destination": "0xFE",
+    "error": null,
+    "expect_response": false,
+    "payload_hex": "",
+    "primary": "0x07",
+    "response_hex": "",
+    "secondary": "0xFE",
+    "unmatched": false
+  },
+  {
+    "call": "command_lines",
+    "command": "info",
+    "error": null,
+    "read_all": true,
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x15",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "",
+    "primary": "0x07",
+    "response_hex": "b5424153563205071704",
+    "secondary": "0x04",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x15",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "24",
+    "primary": "0xB5",
+    "response_hex": "003231323133343030",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x15",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "25",
+    "primary": "0xB5",
+    "response_hex": "003230323632313438",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x15",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "26",
+    "primary": "0xB5",
+    "response_hex": "003030303030303030",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x15",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "27",
+    "primary": "0xB5",
+    "response_hex": "0030314e3720202020",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x30",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "",
+    "primary": "0x07",
+    "response_hex": "b556524320373230662f3205071704",
+    "secondary": "0x04",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x30",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "24",
+    "primary": "0xB5",
+    "response_hex": "003231323133343030",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x30",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "25",
+    "primary": "0xB5",
+    "response_hex": "003230323632313438",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x30",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "26",
+    "primary": "0xB5",
+    "response_hex": "003030303030303030",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send_proto",
+    "destination": "0x30",
+    "error": null,
+    "expect_response": true,
+    "payload_hex": "27",
+    "primary": "0xB5",
+    "response_hex": "0030314e3720202020",
+    "secondary": "0x09",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000000",
+    "response_hex": "00004040",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000100",
+    "response_hex": "00004040",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000200",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000300",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000400",
+    "response_hex": "0000c040",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000500",
+    "response_hex": "0000c07f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000600",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000700",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000800",
+    "response_hex": "00000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000900",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000a00",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000b00",
+    "response_hex": "00000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000c00",
+    "response_hex": "0000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000d00",
+    "response_hex": "00000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000e00",
+    "response_hex": "00000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "000f00",
+    "response_hex": "00000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "001000",
+    "response_hex": "00000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "001100",
+    "response_hex": "0000c07f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002000200",
+    "response_hex": "030202000100",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002010200",
+    "response_hex": "030202000100",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002020200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002030200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002040200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002050200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002060200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002070200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002080200",
+    "response_hex": "030202000000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020002090200",
+    "response_hex": "030202000100",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003001c00",
+    "response_hex": "03031c0001",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003011c00",
+    "response_hex": "03031c0001",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003021c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003031c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003041c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003051c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003061c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003071c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003081c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020003091c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "0200030a1c00",
+    "response_hex": "03031c00ff",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "060006000100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006010100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006020100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006030100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006040100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006050100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006060100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006070100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060006080100",
+    "response_hex": "0106010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "060006090100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "0600060a0100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "060007000100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007010100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007020100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007030100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007040100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007050100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007060100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007070100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "060007080100",
+    "response_hex": "0107010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "060007090100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "0600070a0100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009000100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009010100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009020100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009030100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009040100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009050100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009060100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009070100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009080100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "020009090100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "0200090a0100",
+    "response_hex": "030901000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a000100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a010100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a020100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a030100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a040100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a050100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a060100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a070100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a080100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a090100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "02000a0a0100",
+    "response_hex": "030a01000000803f",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "06000c000100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c010100",
+    "response_hex": "010c010001",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c020100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c030100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c040100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c050100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c060100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c070100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": null,
+    "payload_hex": "06000c080100",
+    "response_hex": "010c010000",
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "06000c090100",
+    "response_hex": null,
+    "unmatched": false
+  },
+  {
+    "call": "send",
+    "destination": "0x15",
+    "error": "TransportTimeout",
+    "payload_hex": "06000c0a0100",
+    "response_hex": null,
+    "unmatched": false
+  }
+]

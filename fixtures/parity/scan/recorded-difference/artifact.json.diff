@@ -1,0 +1,19 @@
+--- tag/artifact.json
++++ head/artifact.json
+@@ -44,7 +44,9 @@
+                     "min": 0.10000000149011612,
+                     "profile": {
+                       "api_revision": 1.0,
++                      "api_revision_raw": "1",
+                       "api_version": 1.0,
++                      "api_version_raw": "1",
+                       "controller_class_raw": "15",
+                       "controller_firmware_raw": "080500",
+                       "eid": "BASV2",
+@@ -77,5 +79,5 @@
+       }
+     }
+   },
+-  "schema_version": "2.3"
++  "schema_version": "2.5"
+ }

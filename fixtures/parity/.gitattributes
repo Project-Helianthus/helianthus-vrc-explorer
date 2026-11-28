@@ -1,0 +1,5 @@
+# Released CLI text keeps its trailing spaces. The help text also keeps its
+# final blank line. cmp requires those bytes.
+b524/expected/stdout whitespace=-blank-at-eol,-blank-at-eof
+replay-trace/expected/stderr whitespace=-blank-at-eol
+scan/expected/stderr whitespace=-blank-at-eol

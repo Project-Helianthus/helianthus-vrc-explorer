@@ -1,0 +1,849 @@
+"""Replay one Explorer CLI case against a selected source tree.
+
+Usage:
+    python tests/cli_parity_replay.py <source-root> <fixture-root> <case-id> <result-root>
+
+The process prepends ``<source-root>/src`` before importing Explorer, then invokes
+that tree's ``cli.app`` with Typer's ``CliRunner``. The run stops when that source
+root has no Explorer package, or when the imported module file is outside it. The
+case runs in a private copy of ``<fixture-root>``; cleanup deletes only output
+files that case creates there.
+Relative fixture and output paths are the strings recorded in
+``fixtures/parity/README.md``.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+CASE_FILES: dict[str, tuple[str, ...]] = {
+    "scan": ("exit_code", "stdout", "stderr", "artifact.json", "artifact.html"),
+    "replay-trace": ("exit_code", "stdout", "stderr", "artifact.json", "artifact.html"),
+    "browse": ("exit_code", "stdout", "stderr", "handoff.json"),
+    "discover": ("exit_code", "stdout", "stderr", "request_log.json"),
+    "b524": ("exit_code", "stdout", "stderr"),
+    "b524-apply-operation": ("exit_code", "stdout", "stderr"),
+    "b524-read-timer": ("exit_code", "stdout", "stderr"),
+    "b524-read-event": ("exit_code", "stdout", "stderr"),
+    "b524-read-event-setpoint": ("exit_code", "stdout", "stderr"),
+    "b524-read-vr91": ("exit_code", "stdout", "stderr"),
+    "b524-preview-write-timer": ("exit_code", "stdout", "stderr"),
+    "b524-preview-set-event": ("exit_code", "stdout", "stderr"),
+    "b524-preview-set-event-setpoint": ("exit_code", "stdout", "stderr"),
+}
+
+# Current-tree files that are not byte-identical to the released golden.
+# ``expected/`` stays the released output. ``recorded-difference/`` is the
+# unified diff of that mismatch, not a replacement golden.
+RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
+    "scan": ("artifact.json", "artifact.html"),
+    "replay-trace": ("artifact.json", "artifact.html"),
+    "browse": ("handoff.json",),
+}
+
+_SCAN_OUT = "scan/out"
+_TRACE_REL = "replay-trace/input.trace"
+_REPLAY_OUT = "replay-trace/replay.json"
+_SCAN_STARTED = "Started: 1970-01-01 00:00:00Z"
+_SCAN_STARTED_RE = re.compile(r"Started: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z")
+_BROWSE_REL = "browse/demo_browse.json"
+_PLAN_REL = "apply-operation/timer_edit.json"
+_RUN_ENV = {"COLUMNS": "80", "TERM": "dumb", "NO_COLOR": "1"}
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="")
+
+
+def _read_text_exact(path: Path) -> str:
+    with path.open(encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def _copy_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(source.read_bytes())
+
+
+def _role_token(role_hex: str) -> str:
+    return bytes.fromhex(role_hex).decode("ascii")
+
+
+def _load_transport_fixture(fixture_root: Path, name: str) -> dict[str, Any]:
+    return _read_json(fixture_root / name)
+
+
+def _invoke(app: Any, args: list[str]) -> Any:
+    from typer.testing import CliRunner
+
+    return CliRunner().invoke(app, args, color=False, env=_RUN_ENV)
+
+
+def _install_source(source_root: Path) -> dict[str, str]:
+    root = source_root.resolve()
+    package_dir = root / "src" / "helianthus_vrc_explorer"
+    if not (package_dir / "__init__.py").is_file():
+        raise RuntimeError(f"source root has no Explorer package: {package_dir}")
+    sys.path.insert(0, str(root / "src"))
+    import helianthus_vrc_explorer as package
+
+    module_file = Path(package.__file__).resolve()
+    if not module_file.is_relative_to(root):
+        raise RuntimeError(f"imported module is outside the source root: {module_file}")
+    return {
+        "module_file": str(module_file),
+        "version": package.__version__,
+        "source_root": str(root),
+    }
+
+
+def _patch_scan(output_dir: Path) -> None:
+    import helianthus_vrc_explorer.cli as cli
+    from helianthus_vrc_explorer.ui.scan_setup import ScanSetup
+
+    selected = ScanSetup(
+        preset="recommended",
+        planner_ui="disabled",
+        dry_run=True,
+        output_dir=output_dir,
+    )
+
+    def _collect(_preset: str | None, _transport: str) -> ScanSetup:
+        return selected
+
+    cli._collect_scan_setup = _collect  # type: ignore[method-assign]
+
+
+def _force_terminal_console(cli: Any) -> None:
+    original = cli.Console
+
+    def _console(*args: Any, **kwargs: Any) -> Any:
+        kwargs["force_terminal"] = True
+        return original(*args, **kwargs)
+
+    cli.Console = _console
+
+
+def _patch_browse(relative_artifact: str, captured: dict[str, Any]) -> None:
+    import helianthus_vrc_explorer.cli as cli
+
+    _force_terminal_console(cli)
+
+    def _open_modal() -> Path:
+        return Path(relative_artifact)
+
+    def _record(
+        artifact: dict[str, Any],
+        allow_write: bool = False,
+        artifact_path: Path | None = None,
+        **extra: Any,
+    ) -> None:
+        captured["artifact"] = artifact
+        captured["allow_write"] = allow_write
+        captured["artifact_path"] = None if artifact_path is None else os.fspath(artifact_path)
+        captured["extra"] = {
+            key: os.fspath(value) if isinstance(value, Path) else value
+            for key, value in extra.items()
+        }
+
+    cli.run_artifact_open_modal = _open_modal
+    cli.run_browse_from_artifact = _record
+
+
+class _ReadTransport:
+    def __init__(self, *, device_id: str, reply: bytes) -> None:
+        self.device_id = device_id
+        self.reply = reply
+
+    @contextmanager
+    def session(self) -> Any:
+        yield self
+
+    def send_proto(self, dst: int, primary: int, secondary: int, payload: bytes) -> bytes:
+        if (dst, primary, secondary, payload) != (0x15, 0x07, 0x04, b""):
+            raise AssertionError(
+                f"unexpected identification request {(dst, primary, secondary, payload.hex())}"
+            )
+        prefix = bytes((0xB5,)) + self.device_id.encode("ascii").ljust(5, b" ")
+        return prefix + bytes.fromhex("01020304")
+
+    def send_with_attempt_hook(self, dst: int, payload: bytes, attempt_hook: Any) -> bytes:
+        del dst, payload
+        attempt_hook()
+        return self.reply
+
+
+def _unused_transport(**_kwargs: Any) -> Any:
+    raise AssertionError("transport must remain unused")
+
+
+def _install_b524_transport(transport: Any) -> None:
+    import helianthus_vrc_explorer.commands.b524 as command_mod
+
+    if transport is _unused_transport:
+        # Returning this callable would not raise, so a factory call could keep the same output.
+        command_mod._make_transport = _unused_transport  # type: ignore[method-assign]
+        return
+    command_mod._make_transport = lambda **_kwargs: transport  # type: ignore[method-assign]
+
+
+class _DiscoverTransport:
+    def __init__(self, spec: dict[str, Any], timeout_type: type[Exception]) -> None:
+        self._spec = spec
+        self._timeout_type = timeout_type
+        self._role = _role_token(spec["role_hex"])
+        self.log: list[dict[str, Any]] = []
+
+    @contextmanager
+    def session(self) -> Any:
+        yield self
+
+    def command_lines(self, command: str, *, read_all: bool = False) -> list[str]:
+        self.log.append(
+            {
+                "call": "command_lines",
+                "command": command,
+                "read_all": read_all,
+                "error": None,
+                "unmatched": False,
+            }
+        )
+        if command != "info" or read_all is not True:
+            self.log[-1]["unmatched"] = True
+            self.log[-1]["error"] = self._timeout_type.__name__
+            raise self._timeout_type("unmatched command_lines")
+        return [line.replace("{role}", self._role) for line in self._spec["info_lines"]]
+
+    def send_proto(
+        self,
+        dst: int,
+        primary: int,
+        secondary: int,
+        payload: bytes,
+        *,
+        expect_response: bool = True,
+    ) -> bytes:
+        entry: dict[str, Any] = {
+            "call": "send_proto",
+            "destination": f"0x{dst:02X}",
+            "primary": f"0x{primary:02X}",
+            "secondary": f"0x{secondary:02X}",
+            "payload_hex": payload.hex(),
+            "expect_response": expect_response,
+            "response_hex": None,
+            "error": None,
+            "unmatched": False,
+        }
+        self.log.append(entry)
+        try:
+            response = self._send_proto_response(dst, primary, secondary, payload, expect_response)
+        except Exception as exc:
+            if entry["error"] is None:
+                entry["error"] = type(exc).__name__
+            raise
+        entry["response_hex"] = response.hex()
+        return response
+
+    def _send_proto_response(
+        self,
+        dst: int,
+        primary: int,
+        secondary: int,
+        payload: bytes,
+        expect_response: bool,
+    ) -> bytes:
+        if (dst, primary, secondary) == (0xFE, 0x07, 0xFE):
+            if expect_response is not False:
+                self.log[-1]["unmatched"] = True
+                raise self._timeout_type("unmatched request")
+            return b""
+        if (primary, secondary) == (0x07, 0x04) and payload == b"":
+            hex_payload = self._spec["ident_payloads_hex"].get(f"0x{dst:02X}")
+            if hex_payload is None:
+                self.log[-1]["unmatched"] = True
+                raise self._timeout_type("unmatched request")
+            return bytes.fromhex(hex_payload)
+        if (primary, secondary) == (0xB5, 0x09) and len(payload) == 1:
+            hex_payload = self._spec["b509_chunks_hex"].get(f"0x{payload[0]:02X}")
+            if hex_payload is None:
+                self.log[-1]["unmatched"] = True
+                raise self._timeout_type("unmatched request")
+            return bytes.fromhex(hex_payload)
+        self.log[-1]["unmatched"] = True
+        raise self._timeout_type("unmatched request")
+
+    def send(self, dst: int, payload: bytes) -> bytes:
+        entry: dict[str, Any] = {
+            "call": "send",
+            "destination": f"0x{dst:02X}",
+            "payload_hex": payload.hex(),
+            "response_hex": None,
+            "error": None,
+            "unmatched": False,
+        }
+        self.log.append(entry)
+        outcome = self._spec["send_outcomes"].get(payload.hex())
+        if outcome is None:
+            entry["unmatched"] = True
+            entry["error"] = self._timeout_type.__name__
+            raise self._timeout_type("unmatched request")
+        if outcome.get("error"):
+            entry["error"] = outcome["error"]
+            if outcome["error"] != "TransportTimeout":
+                entry["unmatched"] = True
+                raise self._timeout_type("unmatched request")
+            raise self._timeout_type("recorded timeout")
+        response = bytes.fromhex(outcome["response_hex"])
+        entry["response_hex"] = response.hex()
+        return response
+
+
+def _patch_discover(fixture_root: Path) -> dict[str, Any]:
+    import helianthus_vrc_explorer.cli as cli
+    from helianthus_vrc_explorer.transport.base import TransportTimeout
+
+    spec = _load_transport_fixture(fixture_root, "discover/transport.json")
+    holder: dict[str, Any] = {}
+
+    class _Factory(_DiscoverTransport):
+        def __init__(self, config: Any) -> None:
+            super().__init__(spec, TransportTimeout)
+            del config
+            holder["transport"] = self
+
+    cli.EbusdTcpTransport = _Factory
+    return holder
+
+
+def _prepare_scan(_fixture_root: Path, state: dict[str, Any]) -> None:
+    _patch_scan(Path(_SCAN_OUT))
+    state["args"] = ["scan"]
+    state["replacements"].append([str(Path(_SCAN_OUT).resolve()), _SCAN_OUT])
+
+
+def _prepare_replay_trace(_fixture_root: Path, state: dict[str, Any]) -> None:
+    state["args"] = ["replay-trace", _TRACE_REL, "--output", _REPLAY_OUT]
+    # source_path is absolute because the trace argument resolves. The --output
+    # string is the scriptable stdout and is compared as recorded.
+    state["replacements"].append([str(Path(_TRACE_REL).resolve()), _TRACE_REL])
+
+
+def _prepare_browse(_fixture_root: Path, state: dict[str, Any]) -> None:
+    _patch_browse(_BROWSE_REL, state["browse_captured"])
+    state["args"] = ["browse"]
+
+
+def _prepare_discover(fixture_root: Path, state: dict[str, Any]) -> None:
+    state["discover_holder"] = _patch_discover(fixture_root)
+    state["args"] = ["discover"]
+
+
+def _prepare_b524_help(_fixture_root: Path, state: dict[str, Any]) -> None:
+    state["args"] = ["b524", "--help"]
+
+
+def _prepare_apply(_fixture_root: Path, state: dict[str, Any]) -> None:
+    _install_b524_transport(_unused_transport)
+    state["args"] = ["b524", "apply-operation", "--plan", _PLAN_REL]
+
+
+def _prepare_preview_timer(_fixture_root: Path, state: dict[str, Any]) -> None:
+    _install_b524_transport(_unused_transport)
+    state["args"] = ["b524", "preview-write-timer", "--channel", "dhw"]
+
+
+def _prepare_preview_set_event(_fixture_root: Path, state: dict[str, Any]) -> None:
+    _install_b524_transport(_unused_transport)
+    state["args"] = _preview_event_args("preview-set-event")
+
+
+def _prepare_preview_set_event_setpoint(_fixture_root: Path, state: dict[str, Any]) -> None:
+    _install_b524_transport(_unused_transport)
+    state["args"] = _preview_event_args("preview-set-event-setpoint")
+
+
+def _prepare_read(fixture_root: Path, state: dict[str, Any]) -> None:
+    spec = _load_transport_fixture(fixture_root, f"{state['case_id']}/transport.json")
+    _install_b524_transport(
+        _ReadTransport(device_id=spec["device_id"], reply=bytes.fromhex(spec["reply_hex"]))
+    )
+    state["args"] = list(spec["argv"])
+
+
+def _capture_scan(result_root: Path, state: dict[str, Any]) -> None:
+    json_files = sorted(Path(_SCAN_OUT).glob("*.json"))
+    if len(json_files) != 1:
+        return
+    html_path = json_files[0].with_suffix(".html")
+    _copy_file(json_files[0], result_root / "artifact.json")
+    if html_path.exists():
+        _copy_file(html_path, result_root / "artifact.html")
+    state["produced"]["artifact_name"] = json_files[0].name
+
+
+def _capture_replay_trace(result_root: Path, _state: dict[str, Any]) -> None:
+    json_path = Path(_REPLAY_OUT)
+    html_path = json_path.with_suffix(".html")
+    if json_path.exists():
+        _copy_file(json_path, result_root / "artifact.json")
+    if html_path.exists():
+        _copy_file(html_path, result_root / "artifact.html")
+
+
+def _capture_browse(result_root: Path, state: dict[str, Any]) -> None:
+    _write_text(
+        result_root / "handoff.json",
+        json.dumps(state["browse_captured"], indent=2, sort_keys=True) + "\n",
+    )
+
+
+def _capture_discover(result_root: Path, state: dict[str, Any]) -> None:
+    holder = state["discover_holder"]
+    transport = None if holder is None else holder.get("transport")
+    log = [] if transport is None else transport.log
+    _write_text(
+        result_root / "request_log.json",
+        json.dumps(log, indent=2, sort_keys=True) + "\n",
+    )
+
+
+def _store_invocation(result_root: Path, invoked: Any) -> int:
+    stdout = invoked.stdout or ""
+    stderr = invoked.stderr or ""
+    if invoked.exception is not None and not stderr:
+        stderr = "".join(traceback.format_exception(invoked.exception))
+    _write_text(result_root / "stdout", stdout)
+    _write_text(result_root / "stderr", stderr)
+    _write_text(result_root / "exit_code", f"{invoked.exit_code}\n")
+    return int(invoked.exit_code)
+
+
+_PREPARE = {
+    "scan": _prepare_scan,
+    "replay-trace": _prepare_replay_trace,
+    "browse": _prepare_browse,
+    "discover": _prepare_discover,
+    "b524": _prepare_b524_help,
+    "b524-apply-operation": _prepare_apply,
+    "b524-preview-write-timer": _prepare_preview_timer,
+    "b524-preview-set-event": _prepare_preview_set_event,
+    "b524-preview-set-event-setpoint": _prepare_preview_set_event_setpoint,
+    "b524-read-timer": _prepare_read,
+    "b524-read-event": _prepare_read,
+    "b524-read-event-setpoint": _prepare_read,
+    "b524-read-vr91": _prepare_read,
+}
+
+_CAPTURE = {
+    "scan": _capture_scan,
+    "replay-trace": _capture_replay_trace,
+    "browse": _capture_browse,
+    "discover": _capture_discover,
+}
+
+
+def _run_case(case_id: str, fixture_root: Path, result_root: Path) -> dict[str, Any]:
+    import helianthus_vrc_explorer.cli as cli
+
+    result_root.mkdir(parents=True, exist_ok=True)
+    state: dict[str, Any] = {
+        "case_id": case_id,
+        "args": [],
+        "replacements": [],
+        "produced": {},
+        "discover_holder": None,
+        "browse_captured": {},
+    }
+    prepare = _PREPARE.get(case_id)
+    if prepare is None:
+        raise SystemExit(f"unknown case {case_id}")
+    prepare(fixture_root, state)
+    exit_code = _store_invocation(result_root, _invoke(cli.app, state["args"]))
+    capture = _CAPTURE.get(case_id)
+    if capture is not None:
+        capture(result_root, state)
+    state["replacements"].append([str(fixture_root.resolve()), "."])
+    return {
+        "argv": state["args"],
+        "replacements": state["replacements"],
+        "produced": state["produced"],
+        "exit_code": exit_code,
+    }
+
+
+def _preview_event_args(command: str) -> list[str]:
+    return [
+        "b524",
+        command,
+        "--profile",
+        "system",
+        "--instance",
+        "0",
+        "--address",
+        "1",
+        "--weekday-code",
+        "0",
+        "--value",
+        "0xff",
+        "--value",
+        "1",
+        "--value",
+        "2",
+        "--value",
+        "3",
+        "--value",
+        "4",
+        "--value",
+        "5",
+        "--value",
+        "6",
+    ]
+
+
+def _replay_outputs(root: Path) -> tuple[Path, Path]:
+    replay_json = root / _REPLAY_OUT
+    return replay_json, replay_json.with_suffix(".html")
+
+
+def _output_files(root: Path) -> set[Path]:
+    found = {path.resolve() for path in _replay_outputs(root) if path.is_file()}
+    out_dir = root / _SCAN_OUT
+    if out_dir.is_dir():
+        found.update(path.resolve() for path in out_dir.iterdir() if path.is_file())
+    return found
+
+
+def _unlink_if_created(path: Path, before: set[Path]) -> None:
+    if path.is_file() and path.resolve() not in before:
+        path.unlink()
+
+
+def _remove_empty_scan_out(root: Path) -> None:
+    out_dir = root / _SCAN_OUT
+    if not out_dir.is_dir() or any(out_dir.iterdir()):
+        return
+    out_dir.rmdir()
+    parent = out_dir.parent
+    if parent != root and not any(parent.iterdir()):
+        parent.rmdir()
+
+
+def _cleanup_run_files(root: Path, before: set[Path]) -> None:
+    for path in _replay_outputs(root):
+        _unlink_if_created(path, before)
+    out_dir = root / _SCAN_OUT
+    if out_dir.is_dir():
+        for child in list(out_dir.iterdir()):
+            _unlink_if_created(child, before)
+    _remove_empty_scan_out(root)
+
+
+def _execute_in_work_root(
+    source_root: Path, work_root: Path, case_id: str, result_root: Path
+) -> None:
+    meta = _install_source(source_root)
+    meta["case_id"] = case_id
+    before = _output_files(work_root)
+    try:
+        details = _run_case(case_id, work_root, result_root)
+    finally:
+        _cleanup_run_files(work_root, before)
+    meta.update(details)
+    _write_text(result_root / "meta.json", json.dumps(meta, indent=2, sort_keys=True) + "\n")
+
+
+def execute(source_root: Path, fixture_root: Path, case_id: str, result_root: Path) -> None:
+    if case_id not in CASE_FILES:
+        raise SystemExit(f"unknown case {case_id}")
+    # Private copy: cleanup must not delete saved outputs, or another run's
+    # files, in the supplied fixture root. The copy starts without those outputs
+    # so this case captures only the files it writes.
+    previous = Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="cli-parity-") as temporary:
+        work_root = Path(temporary) / "fixture"
+        shutil.copytree(fixture_root, work_root)
+        _cleanup_run_files(work_root, set())
+        try:
+            os.chdir(work_root)
+            _execute_in_work_root(source_root, work_root, case_id, result_root)
+        finally:
+            os.chdir(previous)
+
+
+def _scan_out_filename_index(flat: str, artifact_name: str) -> int:
+    """Return the filename index when its directory is ``scan/out``.
+
+    The flattened value may be the relative directory or an absolute work path
+    whose last directory is ``scan/out``. Any other directory stays unchanged.
+    """
+
+    relative = f"{_SCAN_OUT}/{artifact_name}"
+    if flat.startswith(relative):
+        return len(_SCAN_OUT) + 1
+    directory = f"/{relative}"
+    position = flat.find(directory)
+    if position < 0:
+        return -1
+    return position + len(directory) - len(artifact_name)
+
+
+def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
+    """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
+
+    Rich wraps the absolute artifact path at the terminal width, so the path is
+    not always one contiguous string. A path whose directory is not ``scan/out``
+    stays in the comparison.
+    """
+
+    text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
+    marker = "artifact="
+    start = text.rfind(marker)
+    if start < 0 or not artifact_name:
+        return text
+    flat = text[start + len(marker) :].replace("\r\n", "").replace("\n", "").replace("\r", "")
+    index = _scan_out_filename_index(flat, artifact_name)
+    if index < 0:
+        return text
+    remainder = flat[index + len(artifact_name) :]
+    ending = "\n" if text.endswith(("\n", "\r")) and not remainder.endswith("\n") else ""
+    return f"{text[:start]}artifact={_SCAN_OUT}/{artifact_name}{remainder}{ending}"
+
+
+def normalize_result(result_root: Path) -> Path:
+    """Rewrite recorded absolute paths to the relative strings in the README."""
+
+    meta = _read_json(result_root / "meta.json")
+    replacements = sorted(meta["replacements"], key=lambda item: len(item[0]), reverse=True)
+    produced = meta.get("produced")
+    artifact_name = ""
+    if isinstance(produced, dict):
+        name_obj = produced.get("artifact_name")
+        if isinstance(name_obj, str):
+            artifact_name = name_obj
+    case_id = str(meta["case_id"])
+    normalized = result_root / "normalized"
+    if normalized.exists():
+        for child in normalized.iterdir():
+            child.unlink()
+    normalized.mkdir(parents=True, exist_ok=True)
+    for name in CASE_FILES[case_id]:
+        source = result_root / name
+        if not source.exists():
+            continue
+        text = _read_text_exact(source)
+        # replay-trace stdout is the recorded --output string. Rewriting an
+        # absolute artifact path there would hide a change to scriptable output.
+        if name != "exit_code" and not (case_id == "replay-trace" and name == "stdout"):
+            for old, new in replacements:
+                text = text.replace(old, new)
+        if case_id == "scan" and name == "stderr":
+            text = _normalize_scan_stderr(text, artifact_name)
+        _write_text(normalized / name, text)
+    return normalized
+
+
+def run_helper(
+    source_root: Path,
+    fixture_root: Path,
+    case_id: str,
+    result_root: Path,
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env.update(_RUN_ENV)
+    script = Path(__file__).resolve()
+    return subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(source_root),
+            str(fixture_root),
+            case_id,
+            str(result_root),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def assert_head_matches_golden(case_id: str, tmp_path: Path) -> None:
+    repo = Path(__file__).resolve().parents[1]
+    fixture_root = repo / "fixtures" / "parity"
+    result_root = tmp_path / "result"
+    completed = run_helper(repo, fixture_root, case_id, result_root)
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"parity helper failed\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+        )
+    meta = _read_json(result_root / "meta.json")
+    module_file = Path(meta["module_file"]).resolve()
+    if not module_file.is_relative_to(repo.resolve()):
+        raise AssertionError(f"imported module is outside the source root: {module_file}")
+    normalized = normalize_result(result_root)
+    expected_dir = fixture_root / case_id / "expected"
+    _assert_files_match(case_id, normalized, expected_dir)
+    if case_id == "discover":
+        log = _read_json(normalized / "request_log.json")
+        unmatched = [item for item in log if item.get("unmatched")]
+        if unmatched:
+            raise AssertionError(f"discover request log has unmatched calls: {unmatched}")
+        stdout = (normalized / "stdout").read_text(encoding="utf-8")
+        if "GG=" not in stdout or "VRC@0x15 B524 discovery failed" in stdout:
+            raise AssertionError("discover stdout is missing B524 group lines")
+
+
+def _read_compare_text(path: Path) -> str:
+    with path.open(encoding="utf-8", errors="replace", newline="") as handle:
+        return handle.read()
+
+
+def unified_diff(name: str, expected: Path, actual: Path) -> str:
+    """Return the released-versus-current diff for one compared file."""
+
+    expected_lines = _read_compare_text(expected).splitlines(keepends=True)
+    actual_lines = _read_compare_text(actual).splitlines(keepends=True)
+    return "".join(
+        difflib.unified_diff(
+            expected_lines,
+            actual_lines,
+            fromfile=f"tag/{name}",
+            tofile=f"head/{name}",
+        )
+    )
+
+
+def _classify_outputs(
+    case_id: str, actual_dir: Path, expected_dir: Path
+) -> tuple[list[str], list[str]]:
+    missing: list[str] = []
+    unequal: list[str] = []
+    for name in CASE_FILES[case_id]:
+        actual = actual_dir / name
+        expected = expected_dir / name
+        if not actual.exists() or not expected.exists():
+            missing.append(f"{name}: missing actual={actual.exists()} expected={expected.exists()}")
+            continue
+        status = _cmp_status(actual, expected)
+        if status == 0:
+            continue
+        if status != 1:
+            missing.append(f"{name}: cmp exit {status}")
+            continue
+        unequal.append(name)
+    return missing, unequal
+
+
+def _cmp_status(actual: Path, expected: Path) -> int:
+    completed = subprocess.run(
+        ["cmp", "-s", str(actual), str(expected)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode
+
+
+def _unexpected_difference(
+    unequal: list[str],
+    recorded: tuple[str, ...],
+    actual_dir: Path,
+    expected_dir: Path,
+) -> str:
+    details = []
+    for name in unequal:
+        diff = unified_diff(name, expected_dir / name, actual_dir / name)
+        details.append(f"{name} cmp exit 1\n{diff[:4000]}")
+    observed = ", ".join(unequal) if unequal else "none"
+    expected_names = ", ".join(recorded) if recorded else "none"
+    body = "\n".join(details)
+    return (
+        "head output differs from the v0.6.2 golden\n"
+        f"differing files: {observed}; recorded difference files: {expected_names}\n{body}"
+    )
+
+
+def _assert_recorded_difference(unequal: list[str], actual_dir: Path, expected_dir: Path) -> None:
+    difference_dir = expected_dir.parent / "recorded-difference"
+    for name in unequal:
+        live = unified_diff(name, expected_dir / name, actual_dir / name)
+        stored = _read_recorded_difference(difference_dir, name)
+        if live != stored:
+            raise AssertionError(
+                f"{name} difference changed from the recorded difference\n{live[:4000]}"
+            )
+
+
+def _xfail_recorded_difference(unequal: list[str]) -> None:
+    if not unequal:
+        return
+    import pytest
+
+    pytest.xfail("current output differs from the v0.6.2 golden by the recorded difference")
+
+
+def _assert_files_match(case_id: str, actual_dir: Path, expected_dir: Path) -> None:
+    missing, unequal = _classify_outputs(case_id, actual_dir, expected_dir)
+    if missing:
+        raise AssertionError("head output differs from the v0.6.2 golden\n" + "\n".join(missing))
+    recorded = RECORDED_DIFFERENCE_FILES.get(case_id, ())
+    if tuple(unequal) != recorded:
+        raise AssertionError(_unexpected_difference(unequal, recorded, actual_dir, expected_dir))
+    _assert_recorded_difference(unequal, actual_dir, expected_dir)
+    _xfail_recorded_difference(unequal)
+
+
+def _read_recorded_difference(directory: Path, name: str) -> str:
+    raw_path = directory / f"{name}.diff"
+    if raw_path.is_file():
+        return raw_path.read_text(encoding="utf-8")
+    wrapped_path = directory / f"{name}.diff.json"
+    if not wrapped_path.is_file():
+        raise AssertionError(f"missing recorded difference for {name}")
+    payload = json.loads(wrapped_path.read_text(encoding="utf-8"))
+    lines = payload["diff_lines"]
+    if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+        raise AssertionError(f"recorded difference for {name} is not a list of lines")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 4:
+        print(
+            "usage: python tests/cli_parity_replay.py "
+            "<source-root> <fixture-root> <case-id> <result-root>",
+            file=sys.stderr,
+        )
+        return 2
+    source_root = Path(args[0]).resolve()
+    fixture_root = Path(args[1]).resolve()
+    case_id = args[2]
+    result_root = Path(args[3]).resolve()
+    try:
+        execute(source_root, fixture_root, case_id, result_root)
+    except Exception:
+        traceback.print_exc()
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

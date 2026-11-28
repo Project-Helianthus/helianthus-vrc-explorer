@@ -1,0 +1,53 @@
+--- tag/handoff.json
++++ head/handoff.json
+@@ -32,6 +32,11 @@
+                 "present": true,
+                 "registers": {
+                   "0x0035": {
++                    "codec_migration": {
++                      "source": "helianthus-vrc-explorer",
++                      "source_label": "HTI",
++                      "source_version": "2.3"
++                    },
+                     "ebusd_name": null,
+                     "error": null,
+                     "flags": 1,
+@@ -41,7 +46,7 @@
+                     "register_name": "time",
+                     "reply_hex": null,
+                     "response_state": "active",
+-                    "type": "HTI",
++                    "type": "TIME_HMS_U8X3",
+                     "value": "18:33:09"
+                   },
+                   "0x0040": {
+@@ -58,6 +63,11 @@
+                     "value": true
+                   },
+                   "0x00da": {
++                    "codec_migration": {
++                      "source": "helianthus-vrc-explorer",
++                      "source_label": "HDA:3",
++                      "source_version": "2.3"
++                    },
+                     "ebusd_name": null,
+                     "error": null,
+                     "flags": 3,
+@@ -67,7 +77,7 @@
+                     "register_name": "commissioning_date",
+                     "reply_hex": null,
+                     "response_state": "active",
+-                    "type": "HDA:3",
++                    "type": "DATE_DMY_U8X3",
+                     "value": "2019-01-01"
+                   }
+                 }
+@@ -228,7 +238,7 @@
+         }
+       }
+     },
+-    "schema_version": "2.3"
++    "schema_version": "2.5"
+   },
+   "artifact_path": "browse/demo_browse.json",
+   "extra": {}

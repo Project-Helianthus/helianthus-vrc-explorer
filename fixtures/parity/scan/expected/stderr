@@ -1,0 +1,20 @@
+helianthus-vrc-explorer v0.6.2
+Scanning VRC Regulator (B524) at address 0x15
+Device: n/a
+Model: n/a
+Serial: n/a
+Firmware: n/a
+ebusd: n/a (dry-run fixture)
+Started: 1970-01-01 00:00:00Z
+
+Scan Summary
+dst=0x15 duration=0.000s
+groups=1 registers=1 errors=0
+namespaces local (0x02)=1
+flags_access read_only_not_visible=0, read_only_visible=0, 
+writable_not_visible=0, writable_visible=0
+
+Local Devices (0x02)
+ Group  Name      Instances  Registers  Errors 
+ 0x02   Circuits        0/1          1       0 
+artifact=scan/out/b524_scan_0x15_1970-01-01T000000Z.json

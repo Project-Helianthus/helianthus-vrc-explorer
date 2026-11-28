@@ -1,0 +1,58 @@
+{
+  "decode_qualification": "profile_vrc700",
+  "destination": "0x15",
+  "device_id": "70000",
+  "opcode": "0x03",
+  "operation": "ReadTimer",
+  "reply": {
+    "decoded": {
+      "parameter_config": 0,
+      "raw_hex": "00002430909090",
+      "slots": [
+        {
+          "start_minutes": 0,
+          "start_raw": 0,
+          "stop_minutes": 360,
+          "stop_raw": 36,
+          "unused": false
+        },
+        {
+          "start_minutes": 480,
+          "start_raw": 48,
+          "stop_minutes": 1440,
+          "stop_raw": 144,
+          "unused": false
+        },
+        {
+          "start_minutes": null,
+          "start_raw": 144,
+          "stop_minutes": null,
+          "stop_raw": 144,
+          "unused": true
+        }
+      ]
+    },
+    "length": 7,
+    "raw_hex": "00002430909090"
+  },
+  "request": {
+    "attempts": 1,
+    "payload_hex": "0301000100",
+    "selector": {
+      "channel": "dhw",
+      "instance": 0,
+      "weekday": 0
+    }
+  },
+  "selector_correlation": "request_context",
+  "target_qualification": {
+    "destination_address": "0x15",
+    "device_id": "70000",
+    "eid": "70000",
+    "hardware_raw_hex": "0304",
+    "manufacturer": "0xB5",
+    "raw_identity_payload_hex": "b5373030303001020304",
+    "service": "07/04",
+    "software_raw_hex": "0102"
+  }
+}
