@@ -632,11 +632,103 @@ def _scan_artifact_ending(tail: str) -> str:
     return "\r"
 
 
+def _is_wrap_lf(text: str, index: int) -> bool:
+    """True when ``text[index]`` is one LF continuing a path, not a blank line."""
+
+    if text[index] != "\n":
+        return False
+    if index > 0 and text[index - 1] == "\n":
+        return False
+    return index + 1 >= len(text) or text[index + 1] != "\n"
+
+
+def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+    """Return the bytes after an absolute ``scan/out`` filename.
+
+    Single LFs before that filename ends are wraps of a long absolute path.
+    The suffix keeps the line ending and any later line, including a blank line.
+    ``None`` means ``tail`` is not that absolute path.
+    """
+
+    directory = f"/{_SCAN_OUT}/{artifact_name}"
+    flat_chars: list[str] = []
+    for index, char in enumerate(tail):
+        if _is_wrap_lf(tail, index):
+            continue
+        flat_chars.append(char)
+        if flat_chars[0] != "/":
+            return None
+        flat = "".join(flat_chars)
+        position = flat.find(directory)
+        if position >= 0 and len(flat) == position + len(directory):
+            return tail[index + 1 :]
+    return None
+
+
+def _relative_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+    """Return the bytes after a short ``scan/out`` filename.
+
+    ``scan/out`` itself stays contiguous, so a LF in ``scan/\\nout`` is kept.
+    A LF inside the filename is the wrap left after the absolute directory is
+    replaced, and a blank line after the filename stays in the suffix.
+    """
+
+    if not tail.startswith(_SCAN_OUT):
+        return None
+    rest = tail[len(_SCAN_OUT) :]
+    index = 0
+    while index < len(rest) and _is_wrap_lf(rest, index):
+        index += 1
+    if index >= len(rest) or rest[index] != "/":
+        return None
+    index += 1
+    flat_chars: list[str] = []
+    while index < len(rest):
+        if _is_wrap_lf(rest, index):
+            index += 1
+            continue
+        flat_chars.append(rest[index])
+        flat = "".join(flat_chars)
+        if flat == artifact_name:
+            return rest[index + 1 :]
+        if not artifact_name.startswith(flat):
+            return None
+        index += 1
+    return None
+
+
+def _rewrite_scan_artifact_tail(tail: str, artifact_name: str) -> str | None:
+    """Rewrite a scan artifact path to the recorded relative path.
+
+    A CR still selects the recorded line ending. Without a CR, only single-LF
+    wraps inside an absolute path or inside the filename are removed.
+    """
+
+    relative = f"{_SCAN_OUT}/{artifact_name}"
+    if "\r" in tail:
+        flat = tail.replace("\r\n", "").replace("\n", "").replace("\r", "")
+        if not flat.startswith("/"):
+            return None
+        index = _scan_out_filename_index(flat, artifact_name)
+        if index < 0:
+            return None
+        remainder = flat[index + len(artifact_name) :]
+        return f"{relative}{remainder}{_scan_artifact_ending(tail)}"
+    suffix = _absolute_scan_artifact_suffix(tail, artifact_name)
+    if suffix is None:
+        suffix = _relative_scan_artifact_suffix(tail, artifact_name)
+    if suffix is None:
+        return None
+    return f"{relative}{suffix}"
+
+
 def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
-    Rich wraps the absolute artifact path at the terminal width, so the path is
-    not always one contiguous string. A relative path that does not start with
+    Rich wraps a long absolute artifact path at the terminal width. After the
+    absolute directory is replaced, that wrap can sit inside the filename. A LF
+    that splits the short directory ``scan/out``, and a blank line after the
+    artifact line, stay in the stream. A relative path that does not start with
     ``scan/out``, including one that only ends in that suffix, stays unchanged.
     A CR after the final ``artifact=`` stays in the line ending.
     """
@@ -646,14 +738,10 @@ def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     start = text.rfind(marker)
     if start < 0 or not artifact_name:
         return text
-    tail = text[start + len(marker) :]
-    flat = tail.replace("\r\n", "").replace("\n", "").replace("\r", "")
-    index = _scan_out_filename_index(flat, artifact_name)
-    if index < 0:
+    rewritten = _rewrite_scan_artifact_tail(text[start + len(marker) :], artifact_name)
+    if rewritten is None:
         return text
-    remainder = flat[index + len(artifact_name) :]
-    ending = _scan_artifact_ending(tail)
-    return f"{text[:start]}artifact={_SCAN_OUT}/{artifact_name}{remainder}{ending}"
+    return f"{text[:start]}artifact={rewritten}"
 
 
 def normalize_result(result_root: Path) -> Path:

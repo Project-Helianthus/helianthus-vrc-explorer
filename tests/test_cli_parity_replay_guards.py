@@ -486,3 +486,63 @@ def test_scan_stderr_crlf_after_artifact_line_is_not_exact(tmp_path: Path) -> No
         assert unequal == ["stderr"], label
         with pytest.raises(AssertionError, match="stderr cmp exit 1"):
             _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_newline_inside_relative_path_is_not_exact(tmp_path: Path) -> None:
+    """A LF that splits short ``scan/out``, or a blank line after it, mismatches.
+
+    Those LFs are not the filename wrap left after an absolute directory is
+    replaced. Stripping every LF after ``artifact=`` rewrites them onto the
+    committed fixture, so the scan parity gate stays on its recorded artifact
+    failure. A LF inside the filename still unwraps. A blank line after an
+    absolute path stays after that path is rewritten.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"scan/out/{_SCAN_ARTIFACT}"
+    marker = f"artifact={recorded}"
+    assert text.endswith(f"{marker}\n")
+    assert not text.endswith(f"{marker}\n\n")
+    absolute_prefix = "/var/folders/" + ("n" * 24) + "/cli-parity-abcdefgh/fixture"
+    absolute = f"{absolute_prefix}/{recorded}"
+    wrapped_name = _SCAN_ARTIFACT.replace("1970-01", "1970-0\n1", 1)
+    assert "\n" in wrapped_name
+    # (field, stderr text, exact match, bytes the normalized stream must keep)
+    variants = (
+        (
+            "inside-path",
+            text.replace("artifact=scan/out/", "artifact=scan/\nout/", 1),
+            False,
+            b"artifact=scan/\nout/",
+        ),
+        ("blank-line", text + "\n", False, f"{marker}\n\n".encode()),
+        (
+            "absolute-blank-line",
+            text.replace(f"artifact={recorded}", f"artifact={absolute}", 1) + "\n",
+            False,
+            f"{marker}\n\n".encode(),
+        ),
+        (
+            "filename-wrap",
+            text.replace(f"artifact={recorded}", f"artifact=scan/out/{wrapped_name}", 1),
+            True,
+            marker.encode(),
+        ),
+    )
+    for label, raw, matches, kept in variants:
+        assert raw != text, label
+        unequal, body, normalized = _compare_captured_scan_stderr(
+            tmp_path / label, raw.encode("utf-8")
+        )
+        assert kept in body, label
+        if matches:
+            assert unequal == [], label
+            assert body == expected, label
+            continue
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", normalized, expected_dir)
