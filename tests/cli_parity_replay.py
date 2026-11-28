@@ -65,7 +65,17 @@ def _read_json(path: Path) -> Any:
 
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="")
+
+
+def _read_text_exact(path: Path) -> str:
+    with path.open(encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def _copy_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(source.read_bytes())
 
 
 def _role_token(role_hex: str) -> str:
@@ -183,6 +193,10 @@ def _unused_transport(**_kwargs: Any) -> Any:
 def _install_b524_transport(transport: Any) -> None:
     import helianthus_vrc_explorer.commands.b524 as command_mod
 
+    if transport is _unused_transport:
+        # Returning this callable would not raise, so a factory call could keep the same output.
+        command_mod._make_transport = _unused_transport  # type: ignore[method-assign]
+        return
     command_mod._make_transport = lambda **_kwargs: transport  # type: ignore[method-assign]
 
 
@@ -383,9 +397,9 @@ def _capture_replay_trace(result_root: Path, _state: dict[str, Any]) -> None:
     json_path = Path(_REPLAY_OUT)
     html_path = json_path.with_suffix(".html")
     if json_path.exists():
-        _write_text(result_root / "artifact.json", json_path.read_text(encoding="utf-8"))
+        _copy_file(json_path, result_root / "artifact.json")
     if html_path.exists():
-        _write_text(result_root / "artifact.html", html_path.read_text(encoding="utf-8"))
+        _copy_file(html_path, result_root / "artifact.html")
 
 
 def _capture_browse(result_root: Path, state: dict[str, Any]) -> None:
@@ -582,7 +596,7 @@ def normalize_result(result_root: Path) -> Path:
         source = result_root / name
         if not source.exists():
             continue
-        text = source.read_text(encoding="utf-8")
+        text = _read_text_exact(source)
         if name != "exit_code":
             for old, new in replacements:
                 text = text.replace(old, new)
@@ -642,13 +656,16 @@ def assert_head_matches_golden(case_id: str, tmp_path: Path) -> None:
             raise AssertionError("discover stdout is missing B524 group lines")
 
 
+def _read_compare_text(path: Path) -> str:
+    with path.open(encoding="utf-8", errors="replace", newline="") as handle:
+        return handle.read()
+
+
 def unified_diff(name: str, expected: Path, actual: Path) -> str:
     """Return the released-versus-current diff for one compared file."""
 
-    expected_lines = expected.read_text(encoding="utf-8", errors="replace").splitlines(
-        keepends=True
-    )
-    actual_lines = actual.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    expected_lines = _read_compare_text(expected).splitlines(keepends=True)
+    actual_lines = _read_compare_text(actual).splitlines(keepends=True)
     return "".join(
         difflib.unified_diff(
             expected_lines,
