@@ -423,9 +423,19 @@ def _capture_discover(result_root: Path, state: dict[str, Any]) -> None:
     )
 
 
+def _captured_stream_text(invoked: Any, payload: bytes) -> str:
+    """Decode one captured stream without translating CRLF to LF.
+
+    Typer's stdout and stderr text properties replace a CRLF pair with LF
+    before a caller can read them. The bytes keep the endings the command wrote.
+    """
+
+    return payload.decode(invoked.runner.charset, "replace")
+
+
 def _store_invocation(result_root: Path, invoked: Any) -> int:
-    stdout = invoked.stdout or ""
-    stderr = invoked.stderr or ""
+    stdout = _captured_stream_text(invoked, invoked.stdout_bytes)
+    stderr = _captured_stream_text(invoked, invoked.stderr_bytes)
     if invoked.exception is not None and not stderr:
         stderr = "".join(traceback.format_exception(invoked.exception))
     _write_text(result_root / "stdout", stdout)
@@ -590,12 +600,17 @@ def _scan_out_filename_index(flat: str, artifact_name: str) -> int:
     """Return the filename index when its directory is ``scan/out``.
 
     The flattened value may be the relative directory or an absolute work path
-    whose last directory is ``scan/out``. Any other directory stays unchanged.
+    whose last directory is ``scan/out``. A relative path with another prefix,
+    such as ``wrong-relative/scan/out/<file>``, stays unchanged.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
     if flat.startswith(relative):
         return len(_SCAN_OUT) + 1
+    # ``find`` would also accept a relative suffix. Only an absolute path may
+    # carry directories in front of ``scan/out``.
+    if not flat.startswith("/"):
+        return -1
     directory = f"/{relative}"
     position = flat.find(directory)
     if position < 0:
@@ -607,8 +622,8 @@ def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
     Rich wraps the absolute artifact path at the terminal width, so the path is
-    not always one contiguous string. A path whose directory is not ``scan/out``
-    stays in the comparison.
+    not always one contiguous string. A relative path that does not start with
+    ``scan/out``, including one that only ends in that suffix, stays unchanged.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)

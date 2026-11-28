@@ -4,17 +4,21 @@ import json
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner, Result
 
 from tests.cli_parity_replay import (
+    CASE_FILES,
     _assert_files_match,
     _capture_replay_trace,
     _capture_scan,
+    _classify_outputs,
     _cmp_status,
     _prepare_apply,
     _prepare_preview_set_event,
     _prepare_preview_set_event_setpoint,
     _prepare_preview_timer,
     _read_recorded_difference,
+    _store_invocation,
     execute,
     normalize_result,
     run_helper,
@@ -259,3 +263,153 @@ def test_replay_html_crlf_is_not_the_recorded_difference(tmp_path: Path) -> None
     assert live != stored
     with pytest.raises(AssertionError, match="difference changed"):
         _assert_files_match("replay-trace", normalized, expected_dir)
+
+
+def _crlf_variant(payload: bytes) -> bytes:
+    assert b"\n" in payload
+    assert b"\r\n" not in payload
+    variant = payload.replace(b"\n", b"\r\n")
+    assert variant != payload
+    return variant
+
+
+def _invocation(stdout: bytes, stderr: bytes, exit_code: int) -> Result:
+    """Build a Typer result whose text properties translate CRLF to LF."""
+
+    return Result(
+        runner=CliRunner(),
+        stdout_bytes=stdout,
+        stderr_bytes=stderr,
+        output_bytes=stdout + stderr,
+        return_value=None,
+        exit_code=exit_code,
+        exception=None,
+    )
+
+
+def _compare_captured_streams(
+    tmp_path: Path,
+    case_id: str,
+    stdout: bytes,
+    stderr: bytes,
+) -> tuple[list[str], Path]:
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / case_id / "expected"
+    exit_code = int((expected_dir / "exit_code").read_text(encoding="utf-8"))
+    result = tmp_path / "result"
+    result.mkdir(parents=True)
+    _store_invocation(result, _invocation(stdout, stderr, exit_code))
+    for name in CASE_FILES[case_id]:
+        if name in {"stdout", "stderr", "exit_code"}:
+            continue
+        (result / name).write_bytes((expected_dir / name).read_bytes())
+    (result / "meta.json").write_text(
+        json.dumps({"case_id": case_id, "replacements": [], "produced": {}}),
+        encoding="utf-8",
+    )
+    normalized = normalize_result(result)
+    missing, unequal = _classify_outputs(case_id, normalized, expected_dir)
+    assert missing == []
+    return unequal, normalized
+
+
+def test_crlf_stdout_and_stderr_mismatch_committed_fixtures(tmp_path: Path) -> None:
+    """CRLF on stdout and CRLF on stderr each mismatch the committed fixture.
+
+    Stream fields are the two captured streams. Reading Typer's ``stdout`` or
+    ``stderr`` text property translates CRLF to LF and would report a match.
+    """
+
+    repo = _repo()
+    stdout_case = "b524"
+    stderr_case = "replay-trace"
+    stdout_dir = repo / "fixtures" / "parity" / stdout_case / "expected"
+    stderr_dir = repo / "fixtures" / "parity" / stderr_case / "expected"
+    recorded_stdout = (stdout_dir / "stdout").read_bytes()
+    recorded_stderr = (stdout_dir / "stderr").read_bytes()
+    replay_stdout = (stderr_dir / "stdout").read_bytes()
+    replay_stderr = (stderr_dir / "stderr").read_bytes()
+
+    stdout_unequal, stdout_normalized = _compare_captured_streams(
+        tmp_path / "stdout",
+        stdout_case,
+        _crlf_variant(recorded_stdout),
+        recorded_stderr,
+    )
+    assert b"\r\n" in (stdout_normalized / "stdout").read_bytes()
+    assert stdout_unequal == ["stdout"]
+    with pytest.raises(AssertionError, match="stdout cmp exit 1"):
+        _assert_files_match(stdout_case, stdout_normalized, stdout_dir)
+
+    stderr_unequal, stderr_normalized = _compare_captured_streams(
+        tmp_path / "stderr",
+        stderr_case,
+        replay_stdout,
+        _crlf_variant(replay_stderr),
+    )
+    assert b"\r\n" in (stderr_normalized / "stderr").read_bytes()
+    assert stderr_unequal == ["stderr"]
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match(stderr_case, stderr_normalized, stderr_dir)
+
+
+_SCAN_ARTIFACT = "b524_scan_0x15_1970-01-01T000000Z.json"
+
+
+def _scan_stderr_comparison(tmp_path: Path, stderr: bytes) -> tuple[list[str], bytes]:
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    result = tmp_path / "result"
+    result.mkdir(parents=True)
+    for name in CASE_FILES["scan"]:
+        payload = stderr if name == "stderr" else (expected_dir / name).read_bytes()
+        (result / name).write_bytes(payload)
+    (result / "meta.json").write_text(_scan_stderr_meta(_SCAN_ARTIFACT), encoding="utf-8")
+    normalized = normalize_result(result)
+    missing, unequal = _classify_outputs("scan", normalized, expected_dir)
+    assert missing == []
+    return unequal, (normalized / "stderr").read_bytes()
+
+
+def test_scan_stderr_relative_prefix_before_scan_out_is_not_exact(tmp_path: Path) -> None:
+    """A relative prefix before ``scan/out`` mismatches; an absolute path still matches.
+
+    Path fields are the prefix, the ``scan`` segment, the ``out`` segment, and
+    the filename. Accepting any ``/scan/out/<file>`` suffix would exact-match
+    the wrong prefix.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"scan/out/{_SCAN_ARTIFACT}"
+    assert f"artifact={recorded}" in text
+    absolute_prefix = "/var/folders/" + ("n" * 24) + "/cli-parity-abcdefgh/fixture"
+    absolute = f"{absolute_prefix}/scan/out/{_SCAN_ARTIFACT}"
+    wrapped_at = 70
+    wrapped = absolute[:wrapped_at] + "\n" + absolute[wrapped_at:]
+    assert len(f"artifact={absolute}") > wrapped_at
+    # (field, artifact path written after artifact=, exact match against the fixture)
+    variants = (
+        ("relative", recorded, True),
+        ("absolute", absolute, True),
+        ("absolute-wrapped", wrapped, True),
+        ("prefix", f"wrong-relative/scan/out/{_SCAN_ARTIFACT}", False),
+        ("prefix-value", f"other-prefix/scan/out/{_SCAN_ARTIFACT}", False),
+        ("scan-segment", f"wrong-relative/other/out/{_SCAN_ARTIFACT}", False),
+        ("out-segment", f"wrong-relative/scan/other/{_SCAN_ARTIFACT}", False),
+        ("filename", "wrong-relative/scan/out/other-file.json", False),
+        ("absolute-scan-segment", f"{absolute_prefix}/other/out/{_SCAN_ARTIFACT}", False),
+        ("absolute-out-segment", f"{absolute_prefix}/scan/other/{_SCAN_ARTIFACT}", False),
+        ("absolute-filename", f"{absolute_prefix}/scan/out/other-file.json", False),
+    )
+    for label, path, matches in variants:
+        raw = text.replace(f"artifact={recorded}", f"artifact={path}", 1)
+        assert raw != text or matches
+        unequal, body = _scan_stderr_comparison(tmp_path / label, raw.encode("utf-8"))
+        if matches:
+            assert unequal == [], label
+            assert body == expected, label
+            continue
+        assert unequal == ["stderr"], label
+        assert path.encode("utf-8") in body, label
