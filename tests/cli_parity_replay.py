@@ -53,6 +53,11 @@ RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
 }
 
 _SCAN_OUT = "scan/out"
+# A scan artifact path uses these characters. A space or colon belongs to a
+# later diagnostic, so it cannot continue a wrapped path.
+_ARTIFACT_PATH_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/"
+)
 _TRACE_REL = "replay-trace/input.trace"
 _REPLAY_OUT = "replay-trace/replay.json"
 _SCAN_STARTED = "Started: 1970-01-01 00:00:00Z"
@@ -646,8 +651,10 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     """Return the bytes after an absolute ``scan/out`` filename.
 
     Single LFs before that filename ends are wraps of a long absolute path.
-    The suffix keeps the line ending and any later line, including a blank line.
-    ``None`` means ``tail`` is not that absolute path.
+    A character that cannot appear in the path ends the candidate, so a later
+    warning is not joined onto a wrong artifact path. The suffix keeps the
+    line ending and any later line, including a blank line. ``None`` means
+    ``tail`` is not that absolute path.
     """
 
     directory = f"/{_SCAN_OUT}/{artifact_name}"
@@ -655,6 +662,8 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     for index, char in enumerate(tail):
         if _is_wrap_lf(tail, index):
             continue
+        if char not in _ARTIFACT_PATH_CHARS:
+            return None
         flat_chars.append(char)
         if flat_chars[0] != "/":
             return None
@@ -697,14 +706,22 @@ def _relative_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     return None
 
 
-def _dotted_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+def _dotted_scan_artifact_suffix(
+    tail: str, artifact_name: str, *, allow_split_directory: bool
+) -> str | None:
     """Return the bytes after ``./scan/out/<file>``.
 
     Fixture-root replacement leaves ``./`` when a Rich wrap splits ``scan/out``
-    and the absolute directory is no longer one string. Single LFs inside that
-    path are wraps. A relative path that only ends in ``scan/out/<file>`` stays.
+    and the absolute directory is no longer one string. That split is a wrap
+    only when the replacement wrote the ``./``. Otherwise ``scan/out`` stays
+    contiguous, and a LF in ``./scan/\\nout`` is kept. A contiguous
+    ``./scan/out/<file>`` still unwraps.
     """
 
+    if not allow_split_directory:
+        if not tail.startswith("./"):
+            return None
+        return _relative_scan_artifact_suffix(tail[2:], artifact_name)
     target = f"./{_SCAN_OUT}/{artifact_name}"
     flat_chars: list[str] = []
     for index, char in enumerate(tail):
@@ -719,12 +736,14 @@ def _dotted_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     return None
 
 
-def _rewrite_scan_artifact_tail(tail: str, artifact_name: str) -> str | None:
+def _rewrite_scan_artifact_tail(
+    tail: str, artifact_name: str, *, allow_dotted_directory_wrap: bool
+) -> str | None:
     """Rewrite a scan artifact path to the recorded relative path.
 
     A CR still selects the recorded line ending. Without a CR, only single-LF
-    wraps inside an absolute path, inside ``./scan/out/<file>``, or inside the
-    filename are removed.
+    wraps inside an absolute path, inside ``./scan/out/<file>`` after a
+    fixture-root replacement, or inside the filename are removed.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
@@ -741,21 +760,27 @@ def _rewrite_scan_artifact_tail(tail: str, artifact_name: str) -> str | None:
     if suffix is None:
         suffix = _relative_scan_artifact_suffix(tail, artifact_name)
     if suffix is None:
-        suffix = _dotted_scan_artifact_suffix(tail, artifact_name)
+        suffix = _dotted_scan_artifact_suffix(
+            tail,
+            artifact_name,
+            allow_split_directory=allow_dotted_directory_wrap,
+        )
     if suffix is None:
         return None
     return f"{relative}{suffix}"
 
 
-def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
+def _normalize_scan_stderr(
+    text: str, artifact_name: str, *, allow_dotted_directory_wrap: bool
+) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
     Rich wraps a long absolute artifact path at the terminal width. Replacing
-    the fixture root first can leave ``./`` when that wrap splits ``scan/out``.
-    A LF that splits the short directory ``scan/out`` with no ``./``, and a
-    blank line after the artifact line, stay in the stream. A relative path
-    that does not flatten to ``scan/out/<file>`` or ``./scan/out/<file>`` stays
-    unchanged. A CR after the final ``artifact=`` stays in the line ending.
+    the fixture root can leave ``./`` when that wrap splits ``scan/out``. A LF
+    that splits the short directory ``scan/out`` stays, including a literal
+    ``./scan/\\nout`` when no absolute fixture root was replaced. A blank line
+    after the artifact line stays. A later warning is not part of the path.
+    A CR after the final ``artifact=`` stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
@@ -763,10 +788,29 @@ def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     start = text.rfind(marker)
     if start < 0 or not artifact_name:
         return text
-    rewritten = _rewrite_scan_artifact_tail(text[start + len(marker) :], artifact_name)
+    rewritten = _rewrite_scan_artifact_tail(
+        text[start + len(marker) :],
+        artifact_name,
+        allow_dotted_directory_wrap=allow_dotted_directory_wrap,
+    )
     if rewritten is None:
         return text
     return f"{text[:start]}artifact={rewritten}"
+
+
+def _apply_replacements(text: str, replacements: list[list[str]]) -> tuple[str, bool]:
+    """Apply path replacements and report an absolute root rewritten to ``.``.
+
+    The root is still present when a wrap splits ``scan/out``, and replacing it
+    leaves ``./``. A literal ``./`` with no such replacement is not that wrap.
+    """
+
+    dotted = False
+    for old, new in replacements:
+        if new == "." and old.startswith("/") and old in text:
+            dotted = True
+        text = text.replace(old, new)
+    return text, dotted
 
 
 def normalize_result(result_root: Path) -> Path:
@@ -793,11 +837,15 @@ def normalize_result(result_root: Path) -> Path:
         text = _read_text_exact(source)
         # replay-trace stdout is the recorded --output string. Rewriting an
         # absolute artifact path there would hide a change to scriptable output.
+        allow_dotted_directory_wrap = False
         if name != "exit_code" and not (case_id == "replay-trace" and name == "stdout"):
-            for old, new in replacements:
-                text = text.replace(old, new)
+            text, allow_dotted_directory_wrap = _apply_replacements(text, replacements)
         if case_id == "scan" and name == "stderr":
-            text = _normalize_scan_stderr(text, artifact_name)
+            text = _normalize_scan_stderr(
+                text,
+                artifact_name,
+                allow_dotted_directory_wrap=allow_dotted_directory_wrap,
+            )
         _write_text(normalized / name, text)
     return normalized
 

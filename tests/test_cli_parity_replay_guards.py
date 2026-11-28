@@ -631,3 +631,56 @@ def test_scan_stderr_newline_inside_relative_path_is_not_exact(tmp_path: Path) -
         assert body != expected, label
         with pytest.raises(AssertionError, match="stderr cmp exit 1"):
             _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_warning_after_wrong_artifact_is_not_exact(tmp_path: Path) -> None:
+    """A later warning that names the expected file does not erase a wrong path.
+
+    ``artifact=/tmp/wrong.json`` followed by ``Warning: wrote /tmp/scan/out/<file>``
+    stays in the normalized stream. Joining that warning as a wrapped absolute
+    path would make stderr match the golden and leave the recorded scan failure.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    warning = f"Warning: wrote /tmp/scan/out/{_SCAN_ARTIFACT}\n"
+    raw = text.replace(recorded, f"artifact=/tmp/wrong.json\n{warning}", 1)
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "warning", raw.encode("utf-8")
+    )
+    assert b"artifact=/tmp/wrong.json\n" in body
+    assert warning.encode("utf-8") in body
+    assert unequal == ["stderr"]
+    assert body != expected
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_dotted_directory_newline_without_root_replacement_is_not_exact(
+    tmp_path: Path,
+) -> None:
+    """A newline inside literal ``./scan/out`` is not a wrapped absolute path.
+
+    With no fixture-root replacement, ``artifact=./scan/\\nout/<file>`` stays
+    unequal to the golden. The ``./`` prefix alone does not show that a Rich
+    wrap split an absolute directory.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    raw = text.replace("artifact=scan/out/", "artifact=./scan/\nout/", 1)
+    assert raw != text
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "dotted", raw.encode("utf-8")
+    )
+    assert b"artifact=./scan/\nout/" in body
+    assert unequal == ["stderr"]
+    assert body != expected
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
