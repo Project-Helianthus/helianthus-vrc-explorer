@@ -618,12 +618,27 @@ def _scan_out_filename_index(flat: str, artifact_name: str) -> int:
     return position + len(directory) - len(artifact_name)
 
 
+def _scan_artifact_ending(tail: str) -> str:
+    """Keep a CR written after ``artifact=``.
+
+    Wrapping newlines are removed so the directory can be compared. Restoring
+    LF for a CR in that tail makes stderr match the committed fixture.
+    """
+
+    if "\r" not in tail:
+        return "\n" if tail.endswith("\n") else ""
+    if tail.endswith("\n"):
+        return "\r\n"
+    return "\r"
+
+
 def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
     Rich wraps the absolute artifact path at the terminal width, so the path is
     not always one contiguous string. A relative path that does not start with
     ``scan/out``, including one that only ends in that suffix, stays unchanged.
+    A CR after the final ``artifact=`` stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
@@ -631,12 +646,13 @@ def _normalize_scan_stderr(text: str, artifact_name: str) -> str:
     start = text.rfind(marker)
     if start < 0 or not artifact_name:
         return text
-    flat = text[start + len(marker) :].replace("\r\n", "").replace("\n", "").replace("\r", "")
+    tail = text[start + len(marker) :]
+    flat = tail.replace("\r\n", "").replace("\n", "").replace("\r", "")
     index = _scan_out_filename_index(flat, artifact_name)
     if index < 0:
         return text
     remainder = flat[index + len(artifact_name) :]
-    ending = "\n" if text.endswith(("\n", "\r")) and not remainder.endswith("\n") else ""
+    ending = _scan_artifact_ending(tail)
     return f"{text[:start]}artifact={_SCAN_OUT}/{artifact_name}{remainder}{ending}"
 
 
