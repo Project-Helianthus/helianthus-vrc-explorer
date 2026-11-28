@@ -4,9 +4,10 @@ Usage:
     python tests/cli_parity_replay.py <source-root> <fixture-root> <case-id> <result-root>
 
 The process prepends ``<source-root>/src`` before importing Explorer, then invokes
-that tree's ``cli.app`` with Typer's ``CliRunner``. Working directory is
-``<fixture-root>``. Relative fixture and output paths are the strings recorded
-in ``fixtures/parity/README.md``.
+that tree's ``cli.app`` with Typer's ``CliRunner``. The case runs in a private copy
+of ``<fixture-root>``; cleanup deletes only output files that case creates there.
+Relative fixture and output paths are the strings recorded in
+``fixtures/parity/README.md``.
 """
 
 from __future__ import annotations
@@ -14,8 +15,10 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import traceback
 from contextlib import contextmanager
 from pathlib import Path
@@ -487,33 +490,74 @@ def _preview_event_args(command: str) -> list[str]:
     ]
 
 
-def _cleanup_run_files() -> None:
-    for relative in (_REPLAY_OUT, str(Path(_REPLAY_OUT).with_suffix(".html"))):
-        path = Path(relative)
-        if path.exists():
-            path.unlink()
-    out_dir = Path(_SCAN_OUT)
-    if out_dir.exists():
-        for child in out_dir.iterdir():
-            child.unlink()
-        out_dir.rmdir()
-        parent = out_dir.parent
-        if parent.exists() and not any(parent.iterdir()):
-            parent.rmdir()
+def _replay_outputs(root: Path) -> tuple[Path, Path]:
+    replay_json = root / _REPLAY_OUT
+    return replay_json, replay_json.with_suffix(".html")
+
+
+def _output_files(root: Path) -> set[Path]:
+    found = {path.resolve() for path in _replay_outputs(root) if path.is_file()}
+    out_dir = root / _SCAN_OUT
+    if out_dir.is_dir():
+        found.update(path.resolve() for path in out_dir.iterdir() if path.is_file())
+    return found
+
+
+def _unlink_if_created(path: Path, before: set[Path]) -> None:
+    if path.is_file() and path.resolve() not in before:
+        path.unlink()
+
+
+def _remove_empty_scan_out(root: Path) -> None:
+    out_dir = root / _SCAN_OUT
+    if not out_dir.is_dir() or any(out_dir.iterdir()):
+        return
+    out_dir.rmdir()
+    parent = out_dir.parent
+    if parent != root and not any(parent.iterdir()):
+        parent.rmdir()
+
+
+def _cleanup_run_files(root: Path, before: set[Path]) -> None:
+    for path in _replay_outputs(root):
+        _unlink_if_created(path, before)
+    out_dir = root / _SCAN_OUT
+    if out_dir.is_dir():
+        for child in list(out_dir.iterdir()):
+            _unlink_if_created(child, before)
+    _remove_empty_scan_out(root)
+
+
+def _execute_in_work_root(
+    source_root: Path, work_root: Path, case_id: str, result_root: Path
+) -> None:
+    meta = _install_source(source_root)
+    meta["case_id"] = case_id
+    before = _output_files(work_root)
+    try:
+        details = _run_case(case_id, work_root, result_root)
+    finally:
+        _cleanup_run_files(work_root, before)
+    meta.update(details)
+    _write_text(result_root / "meta.json", json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
 def execute(source_root: Path, fixture_root: Path, case_id: str, result_root: Path) -> None:
     if case_id not in CASE_FILES:
         raise SystemExit(f"unknown case {case_id}")
-    os.chdir(fixture_root)
-    meta = _install_source(source_root)
-    meta["case_id"] = case_id
-    try:
-        details = _run_case(case_id, fixture_root, result_root)
-    finally:
-        _cleanup_run_files()
-    meta.update(details)
-    _write_text(result_root / "meta.json", json.dumps(meta, indent=2, sort_keys=True) + "\n")
+    # Private copy: cleanup must not delete saved outputs, or another run's
+    # files, in the supplied fixture root. The copy starts without those outputs
+    # so this case captures only the files it writes.
+    previous = Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="cli-parity-") as temporary:
+        work_root = Path(temporary) / "fixture"
+        shutil.copytree(fixture_root, work_root)
+        _cleanup_run_files(work_root, set())
+        try:
+            os.chdir(work_root)
+            _execute_in_work_root(source_root, work_root, case_id, result_root)
+        finally:
+            os.chdir(previous)
 
 
 def normalize_result(result_root: Path) -> Path:

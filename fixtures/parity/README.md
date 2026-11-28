@@ -10,10 +10,11 @@ Run one case with:
 python tests/cli_parity_replay.py <source-root> <fixture-root> <case-id> <result-root>
 ```
 
-`<fixture-root>` is this directory. The helper's working directory is `<fixture-root>`. It prepends
-`<source-root>/src` to `sys.path` before importing Explorer, then calls that tree's `cli.app`
-through Typer's `CliRunner` with `color=False`. The process environment is `COLUMNS=80`,
-`TERM=dumb`, and `NO_COLOR=1`. Relative paths below are relative to this directory.
+`<fixture-root>` is this directory. The helper copies it to a private work directory for the case
+and deletes only output files that case creates there. It prepends `<source-root>/src` to
+`sys.path` before importing Explorer, then calls that tree's `cli.app` through Typer's
+`CliRunner` with `color=False`. The process environment is `COLUMNS=80`, `TERM=dumb`, and
+`NO_COLOR=1`. Relative paths below are relative to this directory.
 
 Before a byte comparison, two path strings are rewritten to those relative paths: the resolved
 `replay-trace` input stored in `meta.replay_trace.source_path` (and the same absolute string in the
