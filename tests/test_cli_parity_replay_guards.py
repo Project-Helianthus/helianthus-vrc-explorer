@@ -997,3 +997,103 @@ def test_scan_stderr_trailing_space_directory_stays_one_wrapped_path(tmp_path: P
     unequal, body = _scan_stderr_comparison(tmp_path / "space-dir", raw.encode("utf-8"))
     assert unequal == []
     assert body == expected.encode("utf-8")
+
+
+def test_scan_stderr_wrap_on_replaced_scan_out_boundary_matches(tmp_path: Path) -> None:
+    """Roots of 61 and 62 characters still match after the scan directory replacement.
+
+    At 80 columns those lengths wrap immediately after ``scan/out/`` and
+    immediately before that slash. Replacing the absolute directory leaves
+    ``scan/out/\\n<file>`` and ``scan/out\\n/<file>``. Both are the same Rich
+    wrap. Lengths 63–69 already cover a wrap inside ``scan/out``.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    root_prefix = "/var/folders/"
+    for length in (61, 62):
+        fixture_root = root_prefix + ("n" * (length - len(root_prefix)))
+        scan_out = f"{fixture_root}/scan/out"
+        rendered = _rich_artifact_line(f"{scan_out}/{_SCAN_ARTIFACT}")
+        lines = rendered.split("\n")
+        if length == 61:
+            assert lines[0].endswith("/scan/out/")
+            assert lines[1].startswith(_SCAN_ARTIFACT)
+        else:
+            assert lines[0].endswith("/scan/out")
+            assert lines[1].startswith(f"/{_SCAN_ARTIFACT}")
+        raw = expected.replace(recorded, rendered, 1)
+        replacements = [[scan_out, "scan/out"], [fixture_root, "."]]
+        unequal, body = _scan_stderr_comparison(
+            tmp_path / f"len{length}", raw.encode(), replacements
+        )
+        assert unequal == [], length
+        assert body == expected.encode(), length
+
+
+def test_scan_stderr_full_width_json_then_var_line_is_not_exact(tmp_path: Path) -> None:
+    """A full-width ``.json`` file does not absorb a following ``/var`` artifact path.
+
+    The ``/tmp/scan/out/<file>`` line is already a separate path. The same line
+    spelled ``/var/scan/out/<file>`` is that path too. Joining it rewrites the
+    wrong file onto the golden stderr.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    stem = "/tmp/wrong/"
+    ending = ".json"
+    pad = 80 - len("artifact=") - len(stem) - len(ending)
+    completed = stem + ("n" * pad) + ending
+    assert len(f"artifact={completed}") == 80
+    second = f"/var/scan/out/{_SCAN_ARTIFACT}\n"
+    raw = text.replace(recorded, f"artifact={completed}\n{second}", 1)
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "json-var", raw.encode("utf-8")
+    )
+    assert f"artifact={completed}\n".encode() in body
+    assert second.encode() in body
+    assert unequal == ["stderr"]
+    assert body != expected
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_rich_wrap_after_separating_space_is_not_exact(tmp_path: Path) -> None:
+    """Rich wrapping after the space before a second artifact path stays a mismatch.
+
+    The space stays on the first line and the artifact path starts the next.
+    Joining those lines rewrites ``artifact=/tmp/wrong/directory/out`` onto the
+    golden path. A directory name that ends with a space still unwraps when
+    the next line does not finish the artifact.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    wrong = "/tmp/wrong/directory/out"
+    for label, root in (("tmp", "/tmp"), ("var", "/var")):
+        second = f"{root}/scan/out/{_SCAN_ARTIFACT}"
+        rendered = _rich_artifact_line(f"{wrong} {second}")
+        assert rendered == f"artifact={wrong} \n{second}\n", label
+        raw = text.replace(recorded, rendered, 1)
+        unequal, body, normalized = _compare_captured_scan_stderr(
+            tmp_path / label, raw.encode("utf-8")
+        )
+        assert f"artifact={wrong} \n".encode() in body, label
+        assert f"{second}\n".encode() in body, label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", normalized, expected_dir)
