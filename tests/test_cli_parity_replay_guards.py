@@ -1755,3 +1755,61 @@ def test_scan_stderr_nested_tmp_after_spaced_directory_matches(tmp_path: Path) -
         unequal, body = _scan_stderr_comparison(tmp_path / label, raw.encode())
         assert unequal == [], label
         assert body == expected, label
+
+
+def test_scan_stderr_lf_before_cli_parity_slash_is_not_exact(tmp_path: Path) -> None:
+    """An LF before the slash Rich keeps at column 80 is not a wrap.
+
+    ``artifact=/tmp/`` plus 65 ASCII ``x`` characters fills 79 columns. The
+    next line is ``/cli-parity-abcdefgh/fixture/scan/out/<file>``. Rich puts
+    that slash on the first line. Erasing the inserted LF rewrites both
+    pieces onto the golden stderr.
+
+    Fields are the root, the padding character, the ``cli-parity`` token, the
+    work directory, and whether replacement metadata names that directory.
+    A matcher that joins every 79-column line, or that only refuses one of
+    those strings, still rewrites the other variants.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    # (field, root, padding, cli-parity token, work directory, use metadata)
+    variants = (
+        ("base", "/tmp/", "x", "abcdefgh", "fixture", True),
+        ("root", "/var/", "x", "abcdefgh", "fixture", True),
+        ("pad", "/tmp/", "y", "abcdefgh", "fixture", True),
+        ("token", "/tmp/", "x", "zzzzzzzz", "fixture", True),
+        ("workdir", "/tmp/", "x", "abcdefgh", "stage", True),
+        ("nometa", "/tmp/", "x", "abcdefgh", "fixture", False),
+    )
+    for label, root, pad, token, workdir, use_meta in variants:
+        prefix = root + (pad * (70 - len(root)))
+        assert cell_len(f"artifact={prefix}") == 79, label
+        assert not prefix.endswith(".json"), label
+        rest = f"/cli-parity-{token}/{workdir}/scan/out/{_SCAN_ARTIFACT}"
+        directory = f"{prefix}/cli-parity-{token}/{workdir}/scan/out"
+        inserted = f"artifact={prefix}\n{rest}\n"
+        rich = _rich_artifact_line(prefix + rest)
+        rich_lines = rich.splitlines()
+        assert cell_len(rich_lines[0]) == 80, label
+        assert rich_lines[0].endswith(f"{pad}/"), label
+        assert rich_lines[1].startswith(f"cli-parity-{token}/{workdir}/"), label
+        replacements = [[directory, "scan/out"]] if use_meta else None
+        raw = text.replace(recorded, inserted, 1)
+        unequal, body = _scan_stderr_comparison(tmp_path / label, raw.encode(), replacements)
+        assert f"artifact={prefix}\n".encode() in body, label
+        assert rest.encode() in body, label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", tmp_path / label / "result" / "normalized", expected_dir)
+        rich_raw = text.replace(recorded, rich, 1)
+        unequal, body = _scan_stderr_comparison(
+            tmp_path / f"{label}-rich", rich_raw.encode(), replacements
+        )
+        assert unequal == [], label
+        assert body == expected, label
