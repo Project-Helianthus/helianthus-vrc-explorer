@@ -5,6 +5,7 @@ from io import StringIO
 from pathlib import Path
 
 import pytest
+from rich.cells import cell_len
 from rich.console import Console
 from typer.testing import CliRunner, Result
 
@@ -916,3 +917,83 @@ def test_scan_stderr_crlf_splits_and_wrong_relative_are_not_exact(tmp_path: Path
         assert body != expected, label
         with pytest.raises(AssertionError, match="stderr cmp exit 1"):
             _assert_files_match("scan", normalized, expected_dir)
+
+
+def _column_wrap(text: str, width: int = 80) -> str:
+    """Break ``text`` every ``width`` Python characters, the way a hard wrap does."""
+
+    return "\n".join(text[index : index + width] for index in range(0, len(text), width))
+
+
+def test_scan_stderr_full_width_json_then_separate_line_is_not_exact(tmp_path: Path) -> None:
+    """A completed ``.json`` line of 80 columns does not absorb the next path.
+
+    The line fills the terminal width and the next line is
+    ``/tmp/scan/out/<file>``. Treating that slash as a ``.json/`` directory
+    joins the two paths, erases the wrong file, and matches the golden stderr.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    stem = "/tmp/wrong/"
+    ending = ".json"
+    pad = 80 - len("artifact=") - len(stem) - len(ending)
+    completed = stem + ("n" * pad) + ending
+    assert len(f"artifact={completed}") == 80
+    second = f"/tmp/scan/out/{_SCAN_ARTIFACT}\n"
+    raw = text.replace(recorded, f"artifact={completed}\n{second}", 1)
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "json-line", raw.encode("utf-8")
+    )
+    assert f"artifact={completed}\n".encode() in body
+    assert second.encode() in body
+    assert unequal == ["stderr"]
+    assert body != expected
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_wide_character_root_matches_terminal_cells(tmp_path: Path) -> None:
+    """A root containing ``界`` fills 80 columns in 47 Python characters.
+
+    The first rendered line is that wide. Counting Python characters treats
+    the Rich wrap as a short separate line and leaves the absolute path.
+    """
+
+    fixture_root = "/tmp/" + ("界" * 40) + "/" + ("n" * 40) + "/fixture"
+    scan_out = f"{fixture_root}/scan/out"
+    rendered = _rich_artifact_line(f"{scan_out}/{_SCAN_ARTIFACT}")
+    first = rendered.split("\n", 1)[0]
+    assert len(first) == 47
+    assert cell_len(first) == 80
+    assert "界" in first
+    _assert_wrapped_root_matches(tmp_path / "wide", fixture_root, "界")
+
+
+def test_scan_stderr_trailing_space_directory_stays_one_wrapped_path(tmp_path: Path) -> None:
+    """``/tmp/folder /short`` is one wrapped root, not two absolute paths.
+
+    The space ends the directory name. A hard wrap at column 80 keeps that
+    space and the following slash on one line. Treating every such space as
+    a separator leaves the absolute path and misses the golden stderr.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    fixture_root = "/tmp/folder /short/" + ("n" * 80) + "/fixture"
+    assert "/tmp/folder /short" in fixture_root
+    absolute = f"{fixture_root}/scan/out/{_SCAN_ARTIFACT}"
+    wrapped = _column_wrap(f"artifact={absolute}") + "\n"
+    assert " /" in wrapped.split("\n", 1)[0]
+    raw = expected.replace(recorded, wrapped, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "space-dir", raw.encode("utf-8"))
+    assert unequal == []
+    assert body == expected.encode("utf-8")

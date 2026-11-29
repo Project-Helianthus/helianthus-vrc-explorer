@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -54,8 +55,9 @@ RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
 
 _SCAN_OUT = "scan/out"
 _ARTIFACT_MARKER = "artifact="
-# Parity runs set COLUMNS to 80. A Rich hard wrap fills that width. The replay
-# suite also records an absolute wrap one cell inside it.
+# Parity runs set COLUMNS to 80. A Rich hard wrap fills that width in terminal
+# cells. A wide character takes two cells, so the line can be shorter in Python
+# characters. The replay suite also records an absolute wrap one cell inside it.
 _TERMINAL_WIDTH = 80
 # ASCII characters always allowed in a scan artifact path. ``+`` and ``@`` occur
 # in temporary roots. A space or a non-ASCII temporary-directory character is
@@ -653,20 +655,93 @@ def _is_blank_break(text: str, index: int, length: int) -> bool:
     return nxt < len(text) and _line_break_length(text, nxt) > 0
 
 
+def _terminal_cells(text: str) -> int:
+    """Return how many terminal columns ``text`` occupies.
+
+    Rich wraps on cells, not Python characters. East Asian wide and fullwidth
+    characters occupy two columns. Ambiguous characters stay one column, which
+    is how the parity console measures them.
+    """
+
+    cells = 0
+    for char in text:
+        cells += 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
+    return cells
+
+
 def _line_is_absolute_wrap(tail: str, index: int) -> bool:
     """True when the break at ``index`` continues a Rich-wrapped absolute path.
 
-    A hard wrap fills the terminal width. A word wrap leaves a space at the
-    end of the line. A shorter line that does not end with that space is a
-    separate line. ``artifact=`` shares only the first physical line.
+    A hard wrap fills the terminal width in cells. A word wrap leaves a space
+    at the end of the line. A shorter line that does not end with that space
+    is a separate line. ``artifact=`` shares only the first physical line.
     """
 
     start = _line_start(tail, index)
     line = tail[start:index]
     if line.endswith(" "):
         return True
-    physical = len(line) if start else len(line) + len(_ARTIFACT_MARKER)
-    return physical >= _TERMINAL_WIDTH - 1
+    measured = line if start else f"{_ARTIFACT_MARKER}{line}"
+    return _terminal_cells(measured) >= _TERMINAL_WIDTH - 1
+
+
+def _physical_line(text: str, start: int) -> str:
+    """Return the physical line that begins at ``start``, without its break."""
+
+    end = start
+    while end < len(text) and text[end] not in "\r\n":
+        end += 1
+    return text[start:end]
+
+
+def _finished_artifact_path(line: str, artifact_name: str) -> bool:
+    """True when ``line`` is one absolute path that ends at the scan artifact."""
+
+    directory = f"/{_SCAN_OUT}/{artifact_name}"
+    if not line.startswith("/"):
+        return False
+    position = line.find(directory)
+    return position >= 0 and position + len(directory) == len(line)
+
+
+def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> bool:
+    """True when the next line is a separate ``/tmp/scan/out/<file>`` path.
+
+    A completed ``.json`` file can fill the terminal width. The following line
+    is then another absolute path, not the slash of a ``.json/`` directory.
+    A wrap that splits a ``.json`` directory keeps the rest of that same root.
+    """
+
+    return _physical_line(tail, start) == f"/tmp/{_SCAN_OUT}/{artifact_name}"
+
+
+def _break_continues_absolute_path(
+    tail: str, index: int, length: int, flat: str, artifact_name: str
+) -> bool:
+    """True when the break at ``index`` stays inside one absolute artifact path."""
+
+    if _is_blank_break(tail, index, length) or not _line_is_absolute_wrap(tail, index):
+        return False
+    if not flat.endswith(".json"):
+        return True
+    nxt = index + length
+    if nxt >= len(tail) or tail[nxt] != "/":
+        return False
+    return not _is_separate_artifact_line(tail, nxt, artifact_name)
+
+
+def _space_splits_absolute_paths(tail: str, index: int, artifact_name: str) -> bool:
+    """True when a space introduces a second absolute artifact path.
+
+    ``/tmp/wrong/out /tmp/scan/out/<file>`` is two paths on one line. A
+    directory name may end with a space, as in ``/tmp/folder /short``, and
+    that slash stays in the same wrapped path when the rest of the line does
+    not finish the artifact.
+    """
+
+    if tail[index] != " " or index + 1 >= len(tail) or tail[index + 1] != "/":
+        return False
+    return _finished_artifact_path(_physical_line(tail, index + 1), artifact_name)
 
 
 def _is_wrap_lf(text: str, index: int) -> bool:
@@ -711,18 +786,41 @@ def _joined_other_json(flat: str, directory: str) -> bool:
         start = after
 
 
+def _completed_artifact_suffix(
+    tail: str, index: int, flat: str, directory: str, saw_cr: bool
+) -> tuple[bool, str | None]:
+    """Return whether ``flat`` ends on the scan artifact, and the bytes after it.
+
+    The first value is false while the filename is still incomplete. It is
+    true when the filename is present, including when another ``.json`` file
+    makes the candidate invalid and the suffix is ``None``.
+    """
+
+    position = flat.find(directory)
+    if position < 0 or len(flat) != position + len(directory):
+        return False, None
+    if _joined_other_json(flat, directory):
+        return True, None
+    suffix = tail[index + 1 :]
+    if saw_cr and "\r" not in suffix:
+        return True, _preserve_cr_ending(suffix)
+    return True, suffix
+
+
 def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     """Return the bytes after an absolute ``scan/out`` filename.
 
     A break before that filename ends is a wrap only when the line is a Rich
-    wrap: it fills the terminal width, or it ends with the space Rich leaves
-    before a word wrap. That includes a temporary directory containing ``+``,
-    ``@``, a space, a non-ASCII character, or a ``.json`` directory component.
+    wrap: it fills the terminal width in cells, or it ends with the space Rich
+    leaves before a word wrap. That includes a temporary directory containing
+    ``+``, ``@``, a space, a wide character, or a ``.json`` directory component.
     A shorter line is separate. A colon ends the candidate, so a later warning
-    is not joined. A break after another ``.json`` file is a separate line.
-    A space before a new absolute path is not part of one wrapped path. CRLF
-    is one break; a CR skipped as a wrap stays on the artifact line ending.
-    The suffix keeps any later line, including a blank line. ``None`` means
+    is not joined. A break after another ``.json`` file is a separate line,
+    including a full-width ``.json`` file followed by ``/tmp/scan/out/<file>``.
+    A space starts a second absolute path only when the rest of that line is
+    the artifact path. A directory name may end with a space. CRLF is one
+    break; a CR skipped as a wrap stays on the artifact line ending. The
+    suffix keeps any later line, including a blank line. ``None`` means
     ``tail`` is not that absolute path.
     """
 
@@ -733,38 +831,26 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     while index < len(tail):
         length = _line_break_length(tail, index)
         if length:
-            flat = "".join(flat_chars)
-            nxt = index + length
-            directory_wrap = (
-                flat.endswith(".json")
-                and _line_is_absolute_wrap(tail, index)
-                and nxt < len(tail)
-                and tail[nxt] == "/"
-            )
-            if flat.endswith(".json") and not directory_wrap:
-                return None
-            if _is_blank_break(tail, index, length) or not _line_is_absolute_wrap(tail, index):
+            if not _break_continues_absolute_path(
+                tail, index, length, "".join(flat_chars), artifact_name
+            ):
                 return None
             if "\r" in tail[index : index + length]:
                 saw_cr = True
-            index = nxt
+            index += length
             continue
-        char = tail[index]
-        if char == " " and index + 1 < len(tail) and tail[index + 1] == "/":
+        if _space_splits_absolute_paths(tail, index, artifact_name):
             return None
+        char = tail[index]
         if not _is_artifact_path_char(char):
             return None
         flat_chars.append(char)
         if flat_chars[0] != "/":
             return None
-        flat = "".join(flat_chars)
-        position = flat.find(directory)
-        if position >= 0 and len(flat) == position + len(directory):
-            if _joined_other_json(flat, directory):
-                return None
-            suffix = tail[index + 1 :]
-            if saw_cr and "\r" not in suffix:
-                return _preserve_cr_ending(suffix)
+        done, suffix = _completed_artifact_suffix(
+            tail, index, "".join(flat_chars), directory, saw_cr
+        )
+        if done:
             return suffix
         index += 1
     return None
@@ -867,16 +953,17 @@ def _normalize_scan_stderr(
 ) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
-    Rich wraps a long absolute artifact path at the terminal width, including
-    inside a temporary directory that contains ``+``, ``@``, a space, a
-    non-ASCII character, or a ``.json`` directory component. Replacing the
-    fixture root can leave ``./`` when that wrap splits ``scan/out``. A LF
-    that splits the short directory ``scan/out`` stays. A shorter separate
-    line after ``artifact=`` is not a wrap. A literal ``./scan/out`` stays
-    when no absolute fixture root was replaced. A blank line after the
-    artifact line stays. A later warning is not part of the path. A separate
-    line after another ``.json`` file is not a wrap. A CR after the final
-    ``artifact=`` stays in the line ending.
+    Rich wraps a long absolute artifact path at the terminal width in cells,
+    including inside a temporary directory that contains ``+``, ``@``, a space,
+    a wide character, or a ``.json`` directory component. A directory name may
+    end with a space. Replacing the fixture root can leave ``./`` when that
+    wrap splits ``scan/out``. A LF that splits the short directory ``scan/out``
+    stays. A shorter separate line after ``artifact=`` is not a wrap. A literal
+    ``./scan/out`` stays when no absolute fixture root was replaced. A blank
+    line after the artifact line stays. A later warning is not part of the path.
+    A separate line after another ``.json`` file is not a wrap, including
+    ``/tmp/scan/out/<file>`` after a full-width ``.json`` file. A CR after the
+    final ``artifact=`` stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
