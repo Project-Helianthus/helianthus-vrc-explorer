@@ -1225,3 +1225,77 @@ def test_scan_stderr_unicode_space_wrap_matches(tmp_path: Path) -> None:
     unequal, body = _scan_stderr_comparison(tmp_path / "nbsp", raw.encode())
     assert unequal == []
     assert body == expected.encode()
+
+
+def test_scan_stderr_wrap_immediately_before_fixture_matches(tmp_path: Path) -> None:
+    """A hard wrap immediately before ``/fixture`` still matches the golden stderr.
+
+    An ASCII work root of length 79 fills column 80 on ``cli-parity-abcdefgh``.
+    The next line is ``/fixture/scan/out/<file>``. That tail is the work
+    directory, not a second absolute artifact. Neither recorded replacement
+    matches the split root.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    fixture_root = "/tmp/" + ("n" * 46) + "/cli-parity-abcdefgh/fixture"
+    assert len(fixture_root) == 79
+    rendered = _rich_artifact_line(f"{fixture_root}/scan/out/{_SCAN_ARTIFACT}")
+    lines = rendered.splitlines()
+    assert lines[0].endswith("/cli-parity-abcdefgh")
+    assert len(lines[0]) == 80
+    assert lines[1] == f"/fixture/scan/out/{_SCAN_ARTIFACT}"
+    raw = expected.replace(recorded, rendered, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "before-fixture", raw.encode())
+    assert unequal == []
+    assert body == expected.encode()
+
+
+def test_scan_stderr_wrong_out_then_fixture_path_is_not_exact(tmp_path: Path) -> None:
+    """A spaced wrong path does not absorb the artifact under ``cli-parity-.../fixture``.
+
+    Rich word-wraps ``artifact=/tmp/wrong/out`` and leaves the space at the end
+    of that line. The next lines are another absolute artifact path that ends
+    in ``cli-parity-abcdefgh/fixture/scan/out/<file>``, including when that
+    path itself wraps. Joining it rewrites both paths onto the golden stderr.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_text(encoding="utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    wrong = "/tmp/wrong/out"
+    seconds = (
+        (
+            "tmp-direct",
+            f"/tmp/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}",
+        ),
+        (
+            "tmp-wrapped",
+            "/tmp/" + ("w" * 40) + f"/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}",
+        ),
+        (
+            "var-wrapped",
+            "/var/folders/"
+            + ("n" * 24)
+            + f"/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}",
+        ),
+    )
+    for label, second in seconds:
+        rendered = _rich_artifact_line(f"{wrong} {second}")
+        lines = rendered.splitlines()
+        assert lines[0] == f"artifact={wrong} ", label
+        assert lines[1].startswith("/"), label
+        raw = expected.replace(recorded, rendered, 1)
+        unequal, body, normalized = _compare_captured_scan_stderr(tmp_path / label, raw.encode())
+        assert f"artifact={wrong} \n".encode() in body, label
+        assert second.encode() in body.replace(b"\n", b""), label
+        assert unequal == ["stderr"], label
+        assert body != expected.encode(), label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", normalized, expected_dir)

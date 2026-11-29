@@ -728,25 +728,40 @@ def _join_hard_wrapped(tail: str, start: int) -> str:
     return "".join(parts)
 
 
-def _is_fixture_root_continuation(body: str) -> bool:
+def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> bool:
     """True when ``body`` is the tail of the temporary root, not a new path.
 
-    The parity work directory is ``fixture``. A wrapped root continues through
-    that directory, including ``/cli-parity-abcdefgh/fixture``. ``/fixture``
-    alone is a one-segment root, like ``/tmp``.
+    The parity work directory is ``fixture``. A hard wrap may resume at
+    ``/fixture`` itself, and ``/<parent>/fixture`` continues the same root,
+    including ``/cli-parity-abcdefgh/fixture``. After a separating space,
+    ``/fixture`` is a one-segment root like ``/tmp``. A spaced path that
+    reaches ``fixture`` only after another ``cli-parity-`` directory, such as
+    ``/tmp/<rest>/cli-parity-abcdefgh/fixture``, is a different absolute root.
     """
 
     marker = "/fixture"
-    return body.endswith(marker) and len(body) > len(marker)
+    if body == marker:
+        return not separated_by_space
+    if not body.endswith(marker) or len(body) <= len(marker):
+        return False
+    if not separated_by_space:
+        return True
+    # ``/cli-parity-.../fixture`` is still one root. A prefix before that
+    # directory means the following text is a complete artifact path.
+    return body.find("/cli-parity-") <= 0
 
 
-def _is_second_absolute_artifact(text: str, artifact_name: str) -> bool:
+def _is_second_absolute_artifact(
+    text: str, artifact_name: str, *, separated_by_space: bool
+) -> bool:
     """True when ``text`` is another absolute path that ends at the artifact.
 
     One root segment (``/tmp/scan/out/<file>``, ``/var/scan/out/<file>``) is
     that path. So is a longer absolute path Rich wrapped across lines, such as
     ``/tmp/<padding>/scan/out/<file>``. The rest of the same temporary root,
-    ``/<parent>/fixture``, is not.
+    ``/<parent>/fixture``, is not, and neither is a hard wrap that resumes at
+    ``/fixture``. A space before ``/<root>/cli-parity-.../fixture/scan/out/<file>``
+    is still that second path.
     """
 
     suffix = f"/{_SCAN_OUT}/{artifact_name}"
@@ -755,7 +770,7 @@ def _is_second_absolute_artifact(text: str, artifact_name: str) -> bool:
     body = text[: -len(suffix)]
     if not body.startswith("/") or body == "/":
         return False
-    return not _is_fixture_root_continuation(body)
+    return not _is_fixture_root_continuation(body, separated_by_space=separated_by_space)
 
 
 def _following_text_is_second_artifact(tail: str, index: int, artifact_name: str) -> bool:
@@ -764,7 +779,9 @@ def _following_text_is_second_artifact(tail: str, index: int, artifact_name: str
     nxt = index + _line_break_length(tail, index)
     if nxt <= index or nxt >= len(tail):
         return False
-    return _is_second_absolute_artifact(_join_hard_wrapped(tail, nxt), artifact_name)
+    return _is_second_absolute_artifact(
+        _join_hard_wrapped(tail, nxt), artifact_name, separated_by_space=True
+    )
 
 
 def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> bool:
@@ -779,7 +796,9 @@ def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> boo
 
     if start >= len(tail):
         return False
-    return _is_second_absolute_artifact(_join_hard_wrapped(tail, start), artifact_name)
+    return _is_second_absolute_artifact(
+        _join_hard_wrapped(tail, start), artifact_name, separated_by_space=False
+    )
 
 
 def _break_continues_absolute_path(
@@ -807,14 +826,17 @@ def _space_splits_absolute_paths(tail: str, index: int, artifact_name: str) -> b
     name may end with a space, as in ``/tmp/folder /short``, and that slash
     stays in the same wrapped path when the rest is not another artifact path.
     A suffix that finishes ``/<parent>/fixture/scan/out/<file>`` on the next
-    line is still that one path.
+    line is still that one path. A following absolute path under
+    ``cli-parity-.../fixture`` is not that suffix.
     """
 
     if not _ends_with_wrap_space(tail[index : index + 1]):
         return False
     if index + 1 >= len(tail) or tail[index + 1] != "/":
         return False
-    return _is_second_absolute_artifact(_join_hard_wrapped(tail, index + 1), artifact_name)
+    return _is_second_absolute_artifact(
+        _join_hard_wrapped(tail, index + 1), artifact_name, separated_by_space=True
+    )
 
 
 def _is_wrap_lf(text: str, index: int) -> bool:
@@ -893,10 +915,12 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     or ``/var/scan/out/<file>``. A full-width line that does not end in
     ``.json``, such as ``/tmp/<padding>/out``, does not absorb that following
     path either. A ``.json`` directory wrap keeps going when the next line is
-    ``/cli-parity-abcdefgh/fixture/scan/out/<file>``. A space starts a second
+    ``/cli-parity-abcdefgh/fixture/scan/out/<file>``. A hard wrap immediately
+    before ``/fixture/scan/out/<file>`` is the same root. A space starts a second
     absolute path when the rest of that line is the artifact path, and when
     Rich leaves that space at the end of the line and the following text,
-    including a later hard wrap, is that path. A directory name may end with
+    including a later hard wrap, is that path. That includes a path under
+    ``cli-parity-.../fixture``. A directory name may end with
     a space. CRLF is one
     break; a CR skipped as a wrap stays on the artifact line ending. The
     suffix keeps any later line, including a blank line. ``None`` means
@@ -1087,7 +1111,9 @@ def _normalize_scan_stderr(
     another ``.json`` file is not a wrap, including ``/var/scan/out/<file>``
     after a full-width ``.json`` file, and the same line after a full-width
     ``/out`` path. A ``.json`` directory wrap whose next line is the rest of
-    the fixture path still unwraps. A CR after the final ``artifact=`` stays
+    the fixture path still unwraps, including a hard wrap immediately before
+    ``/fixture``. A space before another absolute path under that directory
+    stays two paths. A CR after the final ``artifact=`` stays
     in the line ending.
     """
 
