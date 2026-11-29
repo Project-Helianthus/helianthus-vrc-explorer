@@ -1097,3 +1097,131 @@ def test_scan_stderr_rich_wrap_after_separating_space_is_not_exact(tmp_path: Pat
         assert body != expected, label
         with pytest.raises(AssertionError, match="stderr cmp exit 1"):
             _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_json_wrap_then_fixture_suffix_matches(tmp_path: Path) -> None:
+    """A ``.json`` directory wrap matches when the fixture suffix fits on the next line.
+
+    Rich fills column 80 on the ``.json`` name. The next line is
+    ``/cli-parity-abcdefgh/fixture/scan/out/<file>``. Treating that line as a
+    second artifact path leaves the absolute root in stderr.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    head = "/tmp/" + ("n" * (71 - len("/tmp/") - len(".json"))) + ".json"
+    assert len(f"artifact={head}") == 80
+    assert head.endswith(".json")
+    suffix = f"/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}"
+    rendered = _rich_artifact_line(head + suffix)
+    lines = rendered.splitlines()
+    assert lines[0].endswith(".json")
+    assert lines[1] == suffix
+    raw = expected.replace(recorded, rendered, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "json-suffix", raw.encode())
+    assert unequal == []
+    assert body == expected.encode()
+
+
+def test_scan_stderr_full_width_out_then_root_artifact_is_not_exact(tmp_path: Path) -> None:
+    """A full-width ``/tmp/<62 characters>/out`` line does not absorb the next path.
+
+    The line fills 80 columns and does not end in ``.json``. Joining the
+    following ``/tmp/scan/out/<file>`` rewrites both paths onto the golden stderr.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    wrong = "/tmp/" + ("n" * 62) + "/out"
+    assert len(f"artifact={wrong}") == 80
+    second = f"/tmp/scan/out/{_SCAN_ARTIFACT}\n"
+    raw = text.replace(recorded, f"artifact={wrong}\n{second}", 1)
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "wide-out", raw.encode("utf-8")
+    )
+    assert f"artifact={wrong}\n".encode() in body
+    assert second.encode() in body
+    assert unequal == ["stderr"]
+    assert body != expected
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_space_directory_continues_wrapped_second_path_does_not(
+    tmp_path: Path,
+) -> None:
+    """A trailing-space directory stays one path; a wrapped second path does not.
+
+    Rich word-wraps after the space in ``folder ``. The next line can be the
+    rest of that root, including when a hard wrap leaves the space at the start
+    of `` /cli-parity-abcdefgh/fixture/scan/out/<file>``. ``artifact=/tmp/wrong/out``
+    followed by a space and a second absolute path that itself wraps across two
+    lines stays a mismatch. Joining that second path erases both paths.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_text(encoding="utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    suffix = f"/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}"
+    short_root = "/tmp/folder /cli-parity-abcdefgh/fixture"
+    short = _rich_artifact_line(f"{short_root}/scan/out/{_SCAN_ARTIFACT}")
+    assert short.splitlines()[0].endswith(" ")
+    assert short.splitlines()[1] == suffix
+    long_root = "/tmp/" + ("n" * 139) + "/folder /cli-parity-abcdefgh/fixture"
+    long = _rich_artifact_line(f"{long_root}/scan/out/{_SCAN_ARTIFACT}")
+    assert long.splitlines()[-1] == f" {suffix}"
+    for label, rendered in (("short-space", short), ("leading-space", long)):
+        raw = expected.replace(recorded, rendered, 1)
+        unequal, body = _scan_stderr_comparison(tmp_path / label, raw.encode())
+        assert unequal == [], label
+        assert body == expected.encode(), label
+
+    second = "/tmp/" + ("w" * 40) + f"/scan/out/{_SCAN_ARTIFACT}"
+    rendered = _rich_artifact_line(f"/tmp/wrong/out {second}")
+    lines = rendered.splitlines()
+    assert lines[0] == "artifact=/tmp/wrong/out "
+    assert len(lines) == 3
+    assert lines[1].startswith("/tmp/")
+    assert not lines[1].endswith(_SCAN_ARTIFACT)
+    raw = expected.replace(recorded, rendered, 1)
+    unequal, body, normalized = _compare_captured_scan_stderr(
+        tmp_path / "wrapped-second", raw.encode()
+    )
+    assert b"artifact=/tmp/wrong/out \n" in body
+    assert second.encode() in body.replace(b"\n", b"")
+    assert unequal == ["stderr"]
+    assert body != expected.encode()
+    with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+        _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_unicode_space_wrap_matches(tmp_path: Path) -> None:
+    """A no-break space in the temporary root still unwraps at Rich's boundary.
+
+    Rich word-wraps after U+00A0 without filling the terminal width. An
+    ASCII-only space check leaves that absolute path in stderr.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    fixture_root = "/tmp/" + ("n" * 80) + "/My\u00a0Temp/" + ("k" * 80) + "/fixture"
+    rendered = _rich_artifact_line(f"{fixture_root}/scan/out/{_SCAN_ARTIFACT}")
+    assert any(line.endswith("\u00a0") and len(line) < 79 for line in rendered.splitlines())
+    raw = expected.replace(recorded, rendered, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "nbsp", raw.encode())
+    assert unequal == []
+    assert body == expected.encode()
