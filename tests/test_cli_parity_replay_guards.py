@@ -1813,3 +1813,62 @@ def test_scan_stderr_lf_before_cli_parity_slash_is_not_exact(tmp_path: Path) -> 
         )
         assert unequal == [], label
         assert body == expected, label
+
+
+def test_scan_stderr_lf_before_fitting_slash_is_not_exact(tmp_path: Path) -> None:
+    """An LF before the slash Rich keeps at column 80 is not a recorded wrap.
+
+    ``artifact=/tmp/`` plus 61 ``x`` characters plus ``/out`` fills 79 columns.
+    The next line is ``/build/scan/out/<file>``. Replacement metadata names
+    ``/tmp/<61 x>/out/build/scan/out``. Rich puts that slash in column 80 and
+    wraps after it. Erasing the inserted LF rewrites both pieces onto the
+    golden stderr.
+
+    Fields are the root, the padding character, the directory before the
+    slash, and the directory after it. A matcher that joins every other
+    79-column line, or that only refuses one of those strings, still rewrites
+    the other variants. The Rich rendering of the same path still matches.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    # (field, root, padding, directory before the slash, directory after it)
+    variants = (
+        ("base", "/tmp/", "x", "out", "build"),
+        ("root", "/var/", "x", "out", "build"),
+        ("pad", "/tmp/", "y", "out", "build"),
+        ("before", "/tmp/", "x", "lib", "build"),
+        ("after", "/tmp/", "x", "out", "stage"),
+    )
+    for label, root, pad, before, after in variants:
+        room = 79 - cell_len("artifact=") - cell_len(root) - 1 - cell_len(before)
+        prefix = f"{root}{pad * room}/{before}"
+        assert cell_len(f"artifact={prefix}") == 79, label
+        rest = f"/{after}/scan/out/{_SCAN_ARTIFACT}"
+        directory = f"{prefix}/{after}/scan/out"
+        inserted = f"artifact={prefix}\n{rest}\n"
+        rich = _rich_artifact_line(prefix + rest)
+        rich_lines = rich.splitlines()
+        assert cell_len(rich_lines[0]) == 80, label
+        assert rich_lines[0].endswith(f"/{before}/"), label
+        assert rich_lines[1].startswith(f"{after}/scan/out/"), label
+        assert inserted != rich, label
+        replacements = [[directory, "scan/out"]]
+        raw = text.replace(recorded, inserted, 1)
+        unequal, body = _scan_stderr_comparison(tmp_path / label, raw.encode(), replacements)
+        assert f"artifact={prefix}\n".encode() in body, label
+        assert rest.encode() in body, label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", tmp_path / label / "result" / "normalized", expected_dir)
+        rich_raw = text.replace(recorded, rich, 1)
+        unequal, body = _scan_stderr_comparison(
+            tmp_path / f"{label}-rich", rich_raw.encode(), replacements
+        )
+        assert unequal == [], label
+        assert body == expected, label
