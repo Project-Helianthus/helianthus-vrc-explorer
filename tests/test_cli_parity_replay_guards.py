@@ -1480,3 +1480,122 @@ def test_scan_stderr_wrapped_spaced_second_path_is_not_exact(tmp_path: Path) -> 
         assert body != expected, label
         with pytest.raises(AssertionError, match="stderr cmp exit 1"):
             _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_lf_before_rich_wrap_is_not_exact(tmp_path: Path) -> None:
+    """An LF before Rich's wrap point does not join a recorded scan directory.
+
+    The recorded root is ``/tmp/A B C/cli-parity-abcdefgh/fixture/scan/out``.
+    Rich at 80 columns wraps after ``B `` because the next word does not fit.
+    An LF after ``A `` leaves a line whose next word still fits. Erasing that
+    line feed rewrites stderr onto the golden. The same root rendered by Rich
+    still matches.
+
+    Fields are the root, the three letters, the ``cli-parity`` token, and the
+    work directory. A matcher that skips every trailing space, or that only
+    refuses one of those strings, still rewrites the other variants.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    # (field, root, letters, cli-parity token, work directory)
+    variants = (
+        ("base", "tmp", "A B C", "abcdefgh", "fixture"),
+        ("root", "var", "A B C", "abcdefgh", "fixture"),
+        ("letters", "tmp", "X Y Z", "abcdefgh", "fixture"),
+        ("token", "tmp", "A B C", "zzzzzzzz", "fixture"),
+        ("workdir", "tmp", "A B C", "abcdefgh", "stage"),
+    )
+    for label, root, letters, token, workdir in variants:
+        first, second, third = letters.split(" ")
+        directory = f"/{root}/{first} {second} {third}/cli-parity-{token}/{workdir}/scan/out"
+        artifact_path = f"{directory}/{_SCAN_ARTIFACT}"
+        rendered = _rich_artifact_line(artifact_path)
+        rich_lines = rendered.splitlines()
+        assert rich_lines[0] == f"artifact=/{root}/{first} {second} ", label
+        assert rich_lines[1].startswith(f"{third}/cli-parity-{token}/{workdir}/"), label
+        false_head = f"artifact=/{root}/{first} "
+        false_tail = f"{second} {third}/cli-parity-{token}/{workdir}/scan/out/{_SCAN_ARTIFACT}"
+        false_render = f"{false_head}\n{false_tail}\n"
+        assert cell_len(false_head) < 80, label
+        assert false_render != rendered, label
+        raw = text.replace(recorded, false_render, 1)
+        unequal, body = _scan_stderr_comparison(
+            tmp_path / label, raw.encode(), [[directory, "scan/out"]]
+        )
+        assert false_head.encode() in body, label
+        assert false_tail.encode() in body, label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", tmp_path / label / "result" / "normalized", expected_dir)
+
+    directory = "/tmp/A B C/cli-parity-abcdefgh/fixture/scan/out"
+    rendered = _rich_artifact_line(f"{directory}/{_SCAN_ARTIFACT}")
+    raw = text.replace(recorded, rendered, 1)
+    unequal, body = _scan_stderr_comparison(
+        tmp_path / "rich-wrap", raw.encode(), [[directory, "scan/out"]]
+    )
+    assert unequal == []
+    assert body == expected
+
+
+def test_scan_stderr_wrapped_fixture_second_path_is_not_exact(tmp_path: Path) -> None:
+    """A Rich wrap does not hide a second path that ends in ``/fixture``.
+
+    Rich renders ``artifact=/tmp/wrong/out /tmp/My Temp/fixture/scan/out/<file>``
+    with the wrap after the space in ``My Temp``. That ``/fixture`` component
+    belongs to the second path. Treating it as the tail of the first path
+    rewrites both paths onto the golden stderr. The same spaced directory as
+    the only artifact path still matches.
+
+    Fields are the wrong path, the second-path root, the spaced directory, and
+    an extra directory before ``fixture``. A detector that rejects one string,
+    or that treats every ``/fixture`` tail as the same root, still rewrites
+    the other variants.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    # (field, wrong path, second-path root, spaced directory, extra directory)
+    variants = (
+        ("base", "/tmp/wrong/out", "tmp", "My Temp", ""),
+        ("wrong", "/var/wrong/out", "tmp", "My Temp", ""),
+        ("root", "/tmp/wrong/out", "var", "My Temp", ""),
+        ("directory", "/tmp/wrong/out", "tmp", "My Data", ""),
+        ("nested", "/tmp/wrong/out", "tmp", "My Temp", "room"),
+    )
+    for label, wrong, root, spaced, extra in variants:
+        middle = f"{extra}/" if extra else ""
+        second = f"/{root}/{spaced}/{middle}fixture/scan/out/{_SCAN_ARTIFACT}"
+        rendered = _rich_artifact_line(f"{wrong} {second}")
+        first_word, second_word = spaced.split(" ")
+        lines = rendered.splitlines()
+        assert lines[0].endswith(f"{first_word} "), label
+        assert lines[1].startswith(f"{second_word}/{middle}fixture/"), label
+        assert cell_len(lines[0]) < 80, label
+        raw = text.replace(recorded, rendered, 1)
+        unequal, body, normalized = _compare_captured_scan_stderr(tmp_path / label, raw.encode())
+        assert f"artifact={wrong} ".encode() in body, label
+        assert second.encode() in body.replace(b"\n", b""), label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", normalized, expected_dir)
+
+    only_path = "/tmp/My Temp/" + ("n" * 40) + f"/fixture/scan/out/{_SCAN_ARTIFACT}"
+    only = _rich_artifact_line(only_path)
+    assert only.splitlines()[0] == "artifact=/tmp/My "
+    assert only.splitlines()[1].startswith("Temp/" + ("n" * 40) + "/fixture/")
+    raw = text.replace(recorded, only, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "only", raw.encode())
+    assert unequal == []
+    assert body == expected
