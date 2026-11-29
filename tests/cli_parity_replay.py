@@ -728,15 +728,32 @@ def _join_hard_wrapped(tail: str, start: int) -> str:
     return "".join(parts)
 
 
+def _is_other_absolute_cli_parity_root(body: str) -> bool:
+    """True when ``body`` is a complete ``/tmp`` or ``/var`` artifact root.
+
+    ``/tmp/cli-parity-.../fixture`` and ``/var/.../cli-parity-.../fixture`` are
+    separate artifact paths. A hard wrap that resumes at
+    ``/<padding>/cli-parity-.../fixture`` is still the same temporary root.
+    """
+
+    if "/cli-parity-" not in body:
+        return False
+    return body.startswith("/tmp/") or body.startswith("/var/")
+
+
 def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> bool:
     """True when ``body`` is the tail of the temporary root, not a new path.
 
     The parity work directory is ``fixture``. A hard wrap may resume at
     ``/fixture`` itself, and ``/<parent>/fixture`` continues the same root,
-    including ``/cli-parity-abcdefgh/fixture``. After a separating space,
-    ``/fixture`` is a one-segment root like ``/tmp``. A spaced path that
-    reaches ``fixture`` only after another ``cli-parity-`` directory, such as
-    ``/tmp/<rest>/cli-parity-abcdefgh/fixture``, is a different absolute root.
+    including ``/cli-parity-abcdefgh/fixture`` and
+    ``/<padding>/cli-parity-.../fixture``. A hard-wrapped line that is itself
+    ``/tmp/cli-parity-.../fixture`` or ``/var/.../cli-parity-.../fixture`` is a
+    separate artifact, including after a full-width ``.json`` file. After a
+    separating space, ``/fixture`` is a one-segment root like ``/tmp``. A
+    spaced path that reaches ``fixture`` only after another ``cli-parity-``
+    directory, such as ``/tmp/<rest>/cli-parity-abcdefgh/fixture``, is a
+    different absolute root.
     """
 
     marker = "/fixture"
@@ -745,7 +762,7 @@ def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> boo
     if not body.endswith(marker) or len(body) <= len(marker):
         return False
     if not separated_by_space:
-        return True
+        return not _is_other_absolute_cli_parity_root(body)
     # ``/cli-parity-.../fixture`` is still one root. A prefix before that
     # directory means the following text is a complete artifact path.
     return body.find("/cli-parity-") <= 0
@@ -1054,12 +1071,61 @@ def _dotted_scan_artifact_suffix(
     return None
 
 
+def _recorded_scan_directories(replacements: list[list[str]]) -> tuple[str, ...]:
+    """Return absolute ``scan/out`` directories from the replacement metadata."""
+
+    scan_directory = f"/{_SCAN_OUT}"
+    return tuple(
+        old
+        for old, new in replacements
+        if new == _SCAN_OUT and old.startswith("/") and old.endswith(scan_directory)
+    )
+
+
+def _suffix_after_wrapped_literal(tail: str, literal: str) -> str | None:
+    """Return the bytes after ``literal`` when only Rich LF wraps were inserted.
+
+    Spaces stay in the path. A single LF is the wrap Rich leaves at column 80
+    or after a space. A blank line and a CR are not that wrap.
+    """
+
+    index = 0
+    for char in literal:
+        while index < len(tail) and tail[index] != char and _is_wrap_lf(tail, index):
+            index += 1
+        if index >= len(tail) or tail[index] != char:
+            return None
+        index += 1
+    return tail[index:]
+
+
+def _suffix_after_recorded_scan_artifact(
+    tail: str, artifact_name: str, scan_directories: tuple[str, ...]
+) -> str | None:
+    """Return the bytes after a recorded absolute artifact path.
+
+    The scan directory comes from the replacement metadata. Rich may break
+    that path after a trailing space in a directory name, as in
+    ``/tmp/folder /other/cli-parity-.../fixture``, and again at column 80.
+    A path that is not one of those recorded directories stays as written.
+    """
+
+    if not scan_directories or not artifact_name:
+        return None
+    for directory in scan_directories:
+        suffix = _suffix_after_wrapped_literal(tail, f"{directory}/{artifact_name}")
+        if suffix is not None:
+            return suffix
+    return None
+
+
 def _rewrite_scan_artifact_tail(
     tail: str,
     artifact_name: str,
     *,
     allow_dotted_directory_wrap: bool,
     allow_replaced_boundary: bool,
+    recorded_scan_directories: tuple[str, ...] = (),
 ) -> str | None:
     """Rewrite a scan artifact path to the recorded relative path.
 
@@ -1070,10 +1136,14 @@ def _rewrite_scan_artifact_tail(
     ``scan/out`` is removed when the absolute scan directory was replaced.
     A LF before the filename, a shorter separate line, and a literal
     ``./scan/out/<file>`` with no fixture-root replacement stay as written.
+    LF wraps inside a scan directory named by the replacement metadata are
+    removed too, including a directory name that ends with a space.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
-    suffix = _absolute_scan_artifact_suffix(tail, artifact_name)
+    suffix = _suffix_after_recorded_scan_artifact(tail, artifact_name, recorded_scan_directories)
+    if suffix is None:
+        suffix = _absolute_scan_artifact_suffix(tail, artifact_name)
     if suffix is None:
         suffix = _relative_scan_artifact_suffix(
             tail, artifact_name, allow_replaced_boundary=allow_replaced_boundary
@@ -1095,6 +1165,7 @@ def _normalize_scan_stderr(
     *,
     allow_dotted_directory_wrap: bool,
     allow_replaced_boundary: bool,
+    recorded_scan_directories: tuple[str, ...] = (),
 ) -> str:
     """Rewrite the wall clock and unwrap a scan/out artifact path on standard error.
 
@@ -1104,17 +1175,20 @@ def _normalize_scan_stderr(
     end with a space. Replacing the fixture root can leave ``./`` when that
     wrap splits ``scan/out``. Replacing the absolute scan directory can leave
     a LF on the slash after ``scan/out`` when the root is 61 or 62 characters.
-    A LF that splits the short directory ``scan/out`` stays. A shorter separate
-    line after ``artifact=`` is not a wrap. A literal ``./scan/out`` stays when
-    no absolute fixture root was replaced. A blank line after the artifact line
+    A recorded scan directory still unwraps when that break falls after the
+    space in ``/tmp/folder /other/cli-parity-.../fixture``. A LF that splits
+    the short directory ``scan/out`` stays. A shorter separate line after
+    ``artifact=`` is not a wrap. A literal ``./scan/out`` stays when no
+    absolute fixture root was replaced. A blank line after the artifact line
     stays. A later warning is not part of the path. A separate line after
     another ``.json`` file is not a wrap, including ``/var/scan/out/<file>``
-    after a full-width ``.json`` file, and the same line after a full-width
-    ``/out`` path. A ``.json`` directory wrap whose next line is the rest of
-    the fixture path still unwraps, including a hard wrap immediately before
-    ``/fixture``. A space before another absolute path under that directory
-    stays two paths. A CR after the final ``artifact=`` stays
-    in the line ending.
+    after a full-width ``.json`` file, the same line after a full-width
+    ``/out`` path, and ``/tmp/cli-parity-.../fixture/scan/out/<file>`` after a
+    full-width ``.json`` file. A ``.json`` directory wrap whose next line is
+    the rest of the fixture path still unwraps, including a hard wrap
+    immediately before ``/fixture``. A space before another absolute path
+    under that directory stays two paths. A CR after the final ``artifact=``
+    stays in the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
@@ -1127,6 +1201,7 @@ def _normalize_scan_stderr(
         artifact_name,
         allow_dotted_directory_wrap=allow_dotted_directory_wrap,
         allow_replaced_boundary=allow_replaced_boundary,
+        recorded_scan_directories=recorded_scan_directories,
     )
     if rewritten is None:
         return text
@@ -1196,6 +1271,7 @@ def normalize_result(result_root: Path) -> Path:
                 artifact_name,
                 allow_dotted_directory_wrap=allow_dotted_directory_wrap,
                 allow_replaced_boundary=scan_directory_replaced,
+                recorded_scan_directories=_recorded_scan_directories(replacements),
             )
         _write_text(normalized / name, text)
     return normalized

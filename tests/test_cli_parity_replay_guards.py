@@ -1299,3 +1299,95 @@ def test_scan_stderr_wrong_out_then_fixture_path_is_not_exact(tmp_path: Path) ->
         assert body != expected.encode(), label
         with pytest.raises(AssertionError, match="stderr cmp exit 1"):
             _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_full_width_json_then_cli_parity_line_is_not_exact(tmp_path: Path) -> None:
+    """A full-width ``.json`` file does not absorb a separate ``cli-parity`` artifact.
+
+    The first line is 80 columns and ends in ``.json``. The next line is
+    ``/tmp/cli-parity-abcdefgh/fixture/scan/out/<file>``, or that artifact under
+    ``/var/folders``. Joining either line rewrites the wrong file onto the
+    golden stderr and drops the extra line.
+    """
+
+    repo = _repo()
+    expected_dir = repo / "fixtures" / "parity" / "scan" / "expected"
+    expected = (expected_dir / "stderr").read_bytes()
+    text = expected.decode("utf-8")
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert text.endswith(recorded)
+    stem = "/tmp/wrong/"
+    ending = ".json"
+    pad = 80 - len("artifact=") - len(stem) - len(ending)
+    completed = stem + ("n" * pad) + ending
+    assert len(f"artifact={completed}") == 80
+    assert completed.endswith(".json")
+    seconds = (
+        ("tmp", f"/tmp/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}"),
+        (
+            "var",
+            "/var/folders/"
+            + ("n" * 24)
+            + f"/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}",
+        ),
+    )
+    for label, second in seconds:
+        raw = text.replace(recorded, f"artifact={completed}\n{second}\n", 1)
+        unequal, body, normalized = _compare_captured_scan_stderr(
+            tmp_path / label, raw.encode("utf-8")
+        )
+        assert f"artifact={completed}\n".encode() in body, label
+        assert second.encode() in body.replace(b"\n", b""), label
+        assert unequal == ["stderr"], label
+        assert body != expected, label
+        with pytest.raises(AssertionError, match="stderr cmp exit 1"):
+            _assert_files_match("scan", normalized, expected_dir)
+
+
+def test_scan_stderr_space_wrapped_other_cli_parity_matches(tmp_path: Path) -> None:
+    """Rich wrapping after the space in ``/tmp/folder /other/.../fixture`` still matches.
+
+    The recorded scan directory contains that space. The next line starts at
+    ``/other/cli-parity-abcdefgh/fixture``. Treating that line as a second
+    artifact leaves the absolute path next to the normal replacement metadata.
+    The same suffix after ``/tmp/wrong/out``, and a CRLF wrap of the recorded
+    path, stay mismatches.
+    """
+
+    repo = _repo()
+    expected = (repo / "fixtures" / "parity" / "scan" / "expected" / "stderr").read_text(
+        encoding="utf-8"
+    )
+    recorded = f"artifact=scan/out/{_SCAN_ARTIFACT}\n"
+    assert recorded in expected
+    fixture_root = "/tmp/folder /other/cli-parity-abcdefgh/fixture"
+    scan_out = f"{fixture_root}/scan/out"
+    rendered = _rich_artifact_line(f"{scan_out}/{_SCAN_ARTIFACT}")
+    lines = rendered.splitlines()
+    assert lines[0] == "artifact=/tmp/folder "
+    assert lines[1].startswith("/other/cli-parity-abcdefgh/fixture/scan/out/")
+    assert "\n" in rendered
+    replacements = [[scan_out, "scan/out"], [fixture_root, "."]]
+    raw = expected.replace(recorded, rendered, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "recorded", raw.encode(), replacements)
+    assert unequal == []
+    assert body == expected.encode()
+
+    wrong = _rich_artifact_line(
+        f"/tmp/wrong/out /other/cli-parity-abcdefgh/fixture/scan/out/{_SCAN_ARTIFACT}"
+    )
+    assert wrong.splitlines()[0] == "artifact=/tmp/wrong/out "
+    assert wrong.splitlines()[1].startswith("/other/cli-parity-abcdefgh/fixture/")
+    raw_wrong = expected.replace(recorded, wrong, 1)
+    unequal, body = _scan_stderr_comparison(tmp_path / "wrong", raw_wrong.encode(), replacements)
+    assert b"artifact=/tmp/wrong/out \n" in body
+    assert b"/other/cli-parity-abcdefgh/fixture/" in body
+    assert unequal == ["stderr"]
+    assert body != expected.encode()
+
+    crlf = rendered.replace("\n", "\r\n")
+    assert b"\r\n" not in rendered.encode()
+    unequal, body = _scan_stderr_comparison(tmp_path / "crlf", crlf.encode(), replacements)
+    assert b"\r\n" in body
+    assert unequal == ["stderr"]
+    assert body != expected.encode()
