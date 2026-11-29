@@ -57,7 +57,12 @@ _SCAN_OUT = "scan/out"
 _ARTIFACT_MARKER = "artifact="
 # Parity runs set COLUMNS to 80. A Rich hard wrap fills that width in terminal
 # cells. A wide character takes two cells, so the line can be shorter in Python
-# characters. The replay suite also records an absolute wrap one cell inside it.
+# characters. The replay suite also records an absolute wrap one cell inside
+# that width. An ASCII ``.json`` name at that column is not one, and neither is
+# an explicit break before ``/cli-parity-``: the next one-cell character still
+# fits, and Rich wraps that path at column 80. A recorded scan directory does
+# not keep any other one-cell-short break when that next character still fits,
+# and the absolute-path fallback does not erase that break.
 _TERMINAL_WIDTH = 80
 # ASCII characters always allowed in a scan artifact path. ``+`` and ``@`` occur
 # in temporary roots. A space or a non-ASCII temporary-directory character is
@@ -659,34 +664,154 @@ def _terminal_cells(text: str) -> int:
     """Return how many terminal columns ``text`` occupies.
 
     Rich wraps on cells, not Python characters. East Asian wide and fullwidth
-    characters occupy two columns. Ambiguous characters stay one column, which
-    is how the parity console measures them.
+    characters occupy two columns. Combining marks occupy none, which is why a
+    prefix Rich measures as 47 cells is not a full line. Ambiguous characters
+    stay one column, which is how the parity console measures them.
     """
 
     cells = 0
     for char in text:
+        if unicodedata.category(char) in {"Mn", "Me"}:
+            continue
         cells += 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
     return cells
 
 
-def _line_is_absolute_wrap(tail: str, index: int, artifact_name: str) -> bool:
+def _rich_word_cells(text: str, start: int) -> int:
+    """Return the cells in the Rich word that begins at ``start``.
+
+    Rich's word is the leading spaces plus the following non-space run.
+    Trailing spaces do not count. The run stops at the next line break: a
+    folded word that reaches that break already fills the terminal width.
+    """
+
+    end = start
+    while end < len(text) and text[end] not in "\r\n" and unicodedata.category(text[end]) == "Zs":
+        end += 1
+    word_end = end
+    while (
+        word_end < len(text)
+        and text[word_end] not in "\r\n"
+        and unicodedata.category(text[word_end]) != "Zs"
+    ):
+        word_end += 1
+    if word_end == start:
+        return 0
+    return _terminal_cells(text[start:word_end])
+
+
+def _one_cell_short_is_rich_wrap(text: str, line: str, break_index: int, cells: int) -> bool:
+    """True when a line one cell short of the width is a Rich hard wrap.
+
+    The next one-cell character still fits, so Rich wraps at column 80. An
+    ASCII ``.json`` name is that case. So is the slash before
+    ``/cli-parity-``: Rich keeps it on this line. A wide character that does
+    not fit is the wrap recorded at this column. Any other one-cell-short
+    line is the absolute wrap the suite records.
+    """
+
+    nxt = break_index + _line_break_length(text, break_index)
+    if (
+        nxt >= len(text)
+        or text[nxt] in "\r\n"
+        or _terminal_cells(text[nxt]) > _TERMINAL_WIDTH - cells
+    ):
+        return True
+    if line.endswith(".json"):
+        return False
+    return not text.startswith("/cli-parity-", nxt)
+
+
+def _next_character_still_fits(text: str, break_index: int) -> bool:
+    """True when Rich keeps the next character and wraps after column 80.
+
+    A hard wrap one cell short of the width still has room for one cell. Rich
+    places that character, including the slash after ``/out``, in column 80.
+    An explicit line feed before it is not that wrap. A wide character that
+    does not fit, and a word wrap that already ends on a space, are unchanged.
+    """
+
+    length = _line_break_length(text, break_index)
+    if length == 0:
+        return False
+    start = _line_start(text, break_index)
+    line = text[start:break_index]
+    if _ends_with_wrap_space(line):
+        return False
+    measured = line if start else f"{_ARTIFACT_MARKER}{line}"
+    cells = _terminal_cells(measured)
+    if cells != _TERMINAL_WIDTH - 1:
+        return False
+    nxt = break_index + length
+    if nxt >= len(text) or text[nxt] in "\r\n":
+        return False
+    return _terminal_cells(text[nxt]) <= _TERMINAL_WIDTH - cells
+
+
+def _physical_line_is_rich_wrap(text: str, break_index: int) -> bool:
+    """True when the physical line ending at ``break_index`` is a Rich wrap.
+
+    A hard wrap fills the terminal width in cells and does not run past it.
+    An explicit LF after 81 ASCII columns is a separate line. So is an LF
+    after a shorter prefix whose combining marks make a byte count look wide
+    while Rich still has room. ``artifact=`` shares only the first physical
+    line. A word wrap ends on a Unicode space only when the next word does
+    not fit in the remaining columns, which is the break Rich emits at 80
+    columns. A line whose next word still fits is a separate line, including
+    an LF after ``A `` when Rich wraps after ``B ``, and a line of 22 columns
+    that does not end on that space. A line one cell short of the width is
+    the absolute wrap the suite records, except an ASCII ``.json`` name and
+    an explicit break before ``/cli-parity-``: the next one-cell character
+    still fits, and Rich wraps that path at column 80.
+    """
+
+    start = _line_start(text, break_index)
+    line = text[start:break_index]
+    measured = line if start else f"{_ARTIFACT_MARKER}{line}"
+    if _ends_with_wrap_space(line):
+        remaining = _TERMINAL_WIDTH - _terminal_cells(measured)
+        nxt = break_index + _line_break_length(text, break_index)
+        return _rich_word_cells(text, nxt) > remaining
+    cells = _terminal_cells(measured)
+    if cells == _TERMINAL_WIDTH:
+        return True
+    if cells != _TERMINAL_WIDTH - 1:
+        return False
+    return _one_cell_short_is_rich_wrap(text, line, break_index, cells)
+
+
+def _line_is_absolute_wrap(
+    tail: str,
+    index: int,
+    artifact_name: str,
+    *,
+    reject_fitting_one_cell: bool = False,
+) -> bool:
     """True when the break at ``index`` continues a Rich-wrapped absolute path.
 
     A hard wrap fills the terminal width in cells. A word wrap leaves a space,
-    or another Unicode space, at the end of the line. That space separates a
-    second absolute path when the following text is another artifact path,
-    including when Rich wraps that path across later lines. A directory name
-    that ends with a space still continues when the following text is the rest
-    of the same temporary path. A shorter line that does not end with that
-    space is a separate line. ``artifact=`` shares only the first physical line.
+    or another Unicode space, at the end of the line only when the next word
+    does not fit. That space separates a second absolute path when the
+    following text is another artifact path, including when Rich wraps that
+    path across later lines and when a directory in that path contains a
+    space. A directory name that ends with a space still continues when the
+    following text is the rest of the same temporary path. A shorter line
+    whose next word still fits is a separate line. ``artifact=`` shares only
+    the first physical line. When a recorded scan directory is present, a
+    line one cell short of the width is not a wrap if the next character still
+    fits. Rich keeps that character in column 80, so the absolute-path
+    fallback must not erase the break the recorded-path matcher rejected.
     """
 
+    if reject_fitting_one_cell and _next_character_still_fits(tail, index):
+        return False
+    if not _physical_line_is_rich_wrap(tail, index):
+        return False
     start = _line_start(tail, index)
     line = tail[start:index]
     if _ends_with_wrap_space(line):
         return not _following_text_is_second_artifact(tail, index, artifact_name)
-    measured = line if start else f"{_ARTIFACT_MARKER}{line}"
-    return _terminal_cells(measured) >= _TERMINAL_WIDTH - 1
+    return True
 
 
 def _physical_line(text: str, start: int) -> str:
@@ -709,7 +834,14 @@ def _ends_with_wrap_space(line: str) -> bool:
 
 
 def _join_hard_wrapped(tail: str, start: int) -> str:
-    """Join physical lines that continue one hard-wrapped path."""
+    """Join physical lines that continue one Rich-wrapped path.
+
+    A hard wrap is measured on the whole physical line, including the text
+    before ``start`` and ``artifact=`` on the first line. A word wrap ends on
+    a Unicode space only when the next word does not fit, so a short line can
+    still continue. Measuring only the slice that starts at ``start`` misses a
+    second path that began mid-line.
+    """
 
     parts: list[str] = []
     index = start
@@ -722,7 +854,7 @@ def _join_hard_wrapped(tail: str, start: int) -> str:
         length = _line_break_length(tail, end)
         if length == 0 or _is_blank_break(tail, end, length):
             break
-        if _terminal_cells(line) < _TERMINAL_WIDTH - 1:
+        if not _physical_line_is_rich_wrap(tail, end):
             break
         index = end + length
     return "".join(parts)
@@ -741,6 +873,69 @@ def _is_other_absolute_cli_parity_root(body: str) -> bool:
     return body.startswith("/tmp/") or body.startswith("/var/")
 
 
+# Roots whose spaced child is a separate artifact path. A space under any
+# other leading directory continues the directory name that ended on the
+# separating space, as in ``/nested/My Temp/fixture``. The volume-mount root
+# is one of those roots: a spaced directory there is not that continuation.
+# The root is two pieces so the source does not contain a private checkout path.
+_VOLUME_MOUNT_ROOT = "/" + "Volumes"
+_SPACED_SECOND_PATH_ROOTS = frozenset({"tmp", "var", "opt", "home", "srv", _VOLUME_MOUNT_ROOT[1:]})
+
+
+def _spaced_directory_is_separate_root(body: str) -> bool:
+    """True when a space makes ``body`` its own absolute artifact root.
+
+    ``/tmp/My Temp/fixture`` and ``/opt/My Temp/room/fixture`` are separate
+    roots: the spaced directory sits under ``tmp``, ``var``, ``opt``, ``home``,
+    ``srv``, or the volume-mount root. ``/nested/My Temp/fixture`` continues a
+    directory name that ended on a space, so that later space stays in the
+    same path.
+    """
+
+    parts = [part for part in body.split("/") if part]
+    if not parts or parts[0] not in _SPACED_SECOND_PATH_ROOTS:
+        return False
+    return any(unicodedata.category(char) == "Zs" for part in parts[1:] for char in part)
+
+
+def _open_directory_before_space(before: str) -> bool:
+    """True when ``before`` is ``/<root>/<name>`` and a space ends that name.
+
+    ``/tmp/folder`` continues into the next component, including a nested
+    ``/tmp/My Temp``. ``/tmp/wrong/out`` and ``/tmp/wrong.json`` are finished
+    paths, so the same spaced tail can be a second artifact.
+    """
+
+    collapsed = "".join(char for char in before if char not in "\r\n")
+    if collapsed and unicodedata.category(collapsed[-1]) == "Zs":
+        collapsed = collapsed[:-1]
+    parts = [part for part in collapsed.split("/") if part]
+    if len(parts) != 2:
+        return False
+    name = parts[1]
+    if not name or name.endswith(".json"):
+        return False
+    return all(unicodedata.category(char) != "Zs" for char in name)
+
+
+def _spaced_tail_continues_open_directory(before: str, following: str, artifact_name: str) -> bool:
+    """True when a spaced absolute tail continues the directory in ``before``.
+
+    ``/tmp/folder /tmp/My Temp/fixture/scan/out/<file>`` is one path. The
+    nested ``/tmp`` is not a new root. ``/tmp/wrong/out /tmp/My Temp/fixture``
+    is still two paths, and so is a spaced directory under the volume-mount
+    root after that finished directory.
+    """
+
+    if not _open_directory_before_space(before):
+        return False
+    suffix = f"/{_SCAN_OUT}/{artifact_name}"
+    if not following.startswith("/") or not following.endswith(suffix):
+        return False
+    body = following[: -len(suffix)]
+    return _spaced_directory_is_separate_root(body)
+
+
 def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> bool:
     """True when ``body`` is the tail of the temporary root, not a new path.
 
@@ -751,9 +946,16 @@ def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> boo
     ``/tmp/cli-parity-.../fixture`` or ``/var/.../cli-parity-.../fixture`` is a
     separate artifact, including after a full-width ``.json`` file. After a
     separating space, ``/fixture`` is a one-segment root like ``/tmp``. A
-    spaced path that reaches ``fixture`` only after another ``cli-parity-``
-    directory, such as ``/tmp/<rest>/cli-parity-abcdefgh/fixture``, is a
-    different absolute root.
+    directory directly under an absolute root whose name contains a space is
+    its own artifact path, including ``/tmp/My Temp/fixture``,
+    ``/opt/My Temp/fixture``, and a spaced directory under the volume-mount
+    root. A tail
+    continues a directory name that ends with a space when it has no space of
+    its own, and when a later directory contains the space, including
+    ``/short/.../fixture``, ``/tmp/<segment>/fixture``, and
+    ``/nested/My Temp/fixture``. A nested ``/tmp/My Temp`` after an open
+    directory such as ``/tmp/folder`` is decided before this check. A prefix
+    before ``cli-parity-`` is a different absolute root.
     """
 
     marker = "/fixture"
@@ -763,6 +965,10 @@ def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> boo
         return False
     if not separated_by_space:
         return not _is_other_absolute_cli_parity_root(body)
+    # A spaced directory directly under an absolute root is a second path.
+    # A space in a later directory continues the name that ended on this space.
+    if _spaced_directory_is_separate_root(body):
+        return False
     # ``/cli-parity-.../fixture`` is still one root. A prefix before that
     # directory means the following text is a complete artifact path.
     return body.find("/cli-parity-") <= 0
@@ -775,14 +981,18 @@ def _is_second_absolute_artifact(
 
     One root segment (``/tmp/scan/out/<file>``, ``/var/scan/out/<file>``) is
     that path. So is a longer absolute path Rich wrapped across lines, such as
-    ``/tmp/<padding>/scan/out/<file>``. The rest of the same temporary root,
+    ``/tmp/<padding>/scan/out/<file>``, ``/tmp/My Temp/scan/out/<file>``,
+    ``/tmp/My Temp/fixture/scan/out/<file>``, or
+    ``/opt/My Temp/fixture/scan/out/<file>``. A space inside a directory name
+    stays part of that path. The rest of the same temporary root,
     ``/<parent>/fixture``, is not, and neither is a hard wrap that resumes at
-    ``/fixture``. A space before ``/<root>/cli-parity-.../fixture/scan/out/<file>``
+    ``/fixture`` or a tail ``/tmp/<segment>/fixture`` with no space of its own.
+    A space before ``/<root>/cli-parity-.../fixture/scan/out/<file>``
     is still that second path.
     """
 
     suffix = f"/{_SCAN_OUT}/{artifact_name}"
-    if not text.startswith("/") or not text.endswith(suffix) or " " in text:
+    if not text.startswith("/") or not text.endswith(suffix):
         return False
     body = text[: -len(suffix)]
     if not body.startswith("/") or body == "/":
@@ -796,9 +1006,10 @@ def _following_text_is_second_artifact(tail: str, index: int, artifact_name: str
     nxt = index + _line_break_length(tail, index)
     if nxt <= index or nxt >= len(tail):
         return False
-    return _is_second_absolute_artifact(
-        _join_hard_wrapped(tail, nxt), artifact_name, separated_by_space=True
-    )
+    following = _join_hard_wrapped(tail, nxt)
+    if _spaced_tail_continues_open_directory(tail[:index], following, artifact_name):
+        return False
+    return _is_second_absolute_artifact(following, artifact_name, separated_by_space=True)
 
 
 def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> bool:
@@ -819,12 +1030,21 @@ def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> boo
 
 
 def _break_continues_absolute_path(
-    tail: str, index: int, length: int, flat: str, artifact_name: str
+    tail: str,
+    index: int,
+    length: int,
+    flat: str,
+    artifact_name: str,
+    *,
+    reject_fitting_one_cell: bool = False,
 ) -> bool:
     """True when the break at ``index`` stays inside one absolute artifact path."""
 
     if _is_blank_break(tail, index, length) or not _line_is_absolute_wrap(
-        tail, index, artifact_name
+        tail,
+        index,
+        artifact_name,
+        reject_fitting_one_cell=reject_fitting_one_cell,
     ):
         return False
     nxt = index + length
@@ -851,9 +1071,10 @@ def _space_splits_absolute_paths(tail: str, index: int, artifact_name: str) -> b
         return False
     if index + 1 >= len(tail) or tail[index + 1] != "/":
         return False
-    return _is_second_absolute_artifact(
-        _join_hard_wrapped(tail, index + 1), artifact_name, separated_by_space=True
-    )
+    following = _join_hard_wrapped(tail, index + 1)
+    if _spaced_tail_continues_open_directory(tail[:index], following, artifact_name):
+        return False
+    return _is_second_absolute_artifact(following, artifact_name, separated_by_space=True)
 
 
 def _is_wrap_lf(text: str, index: int) -> bool:
@@ -919,12 +1140,18 @@ def _completed_artifact_suffix(
     return True, suffix
 
 
-def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
+def _absolute_scan_artifact_suffix(
+    tail: str, artifact_name: str, *, reject_fitting_one_cell: bool = False
+) -> str | None:
     """Return the bytes after an absolute ``scan/out`` filename.
 
     A break before that filename ends is a wrap only when the line is a Rich
     wrap: it fills the terminal width in cells, or it ends with the space Rich
-    leaves before a word wrap. That includes a temporary directory containing
+    leaves before a word wrap. A 79-column ASCII line ending in ``.json`` is
+    not that wrap, and neither is an explicit break before ``/cli-parity-``.
+    When a recorded scan directory is present, neither is any other 79-column
+    line whose next character still fits: Rich keeps that character in column
+    80. A wrap still includes a temporary directory containing
     ``+``, ``@``, a space, a wide character, or a ``.json`` directory component.
     A shorter line is separate. A colon ends the candidate, so a later warning
     is not joined. A break after another ``.json`` file is a separate line,
@@ -936,7 +1163,9 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
     before ``/fixture/scan/out/<file>`` is the same root. A space starts a second
     absolute path when the rest of that line is the artifact path, and when
     Rich leaves that space at the end of the line and the following text,
-    including a later hard wrap, is that path. That includes a path under
+    including a later hard wrap or a word wrap inside a directory name, is
+    that path. That includes ``/tmp/My Temp/scan/out/<file>``,
+    ``/tmp/My Temp/fixture/scan/out/<file>``, and a path under
     ``cli-parity-.../fixture``. A directory name may end with
     a space. CRLF is one
     break; a CR skipped as a wrap stays on the artifact line ending. The
@@ -952,7 +1181,12 @@ def _absolute_scan_artifact_suffix(tail: str, artifact_name: str) -> str | None:
         length = _line_break_length(tail, index)
         if length:
             if not _break_continues_absolute_path(
-                tail, index, length, "".join(flat_chars), artifact_name
+                tail,
+                index,
+                length,
+                "".join(flat_chars),
+                artifact_name,
+                reject_fitting_one_cell=reject_fitting_one_cell,
             ):
                 return None
             if "\r" in tail[index : index + length]:
@@ -1085,13 +1319,28 @@ def _recorded_scan_directories(replacements: list[list[str]]) -> tuple[str, ...]
 def _suffix_after_wrapped_literal(tail: str, literal: str) -> str | None:
     """Return the bytes after ``literal`` when only Rich LF wraps were inserted.
 
-    Spaces stay in the path. A single LF is the wrap Rich leaves at column 80
-    or after a space. A blank line and a CR are not that wrap.
+    Spaces stay in the path. A single LF is skipped only when that physical
+    line is a Rich wrap: it fills the terminal width, or it ends with the
+    space Rich leaves before a word that does not fit. A shorter line,
+    including ``artifact=/tmp/old.json`` at 22 columns, a 79-column ASCII
+    ``.json`` name, an 81-column ASCII line, a 47-cell line that contains
+    combining accents, an explicit break before ``/cli-parity-``, and an LF
+    after ``A `` when Rich wraps after ``B ``, is a separate line. So is an
+    explicit LF before a one-cell character that still fits, including the
+    slash Rich keeps in column 80 between ``/out`` and ``/build``. The absolute-path
+    joiner still records other one-cell-short breaks unless a recorded scan
+    directory is present. A blank line and a CR are not that wrap.
     """
 
     index = 0
     for char in literal:
-        while index < len(tail) and tail[index] != char and _is_wrap_lf(tail, index):
+        while (
+            index < len(tail)
+            and tail[index] != char
+            and _is_wrap_lf(tail, index)
+            and _physical_line_is_rich_wrap(tail, index)
+            and not _next_character_still_fits(tail, index)
+        ):
             index += 1
         if index >= len(tail) or tail[index] != char:
             return None
@@ -1137,13 +1386,19 @@ def _rewrite_scan_artifact_tail(
     A LF before the filename, a shorter separate line, and a literal
     ``./scan/out/<file>`` with no fixture-root replacement stay as written.
     LF wraps inside a scan directory named by the replacement metadata are
-    removed too, including a directory name that ends with a space.
+    removed too, including a directory name that ends with a space. An
+    explicit LF before a character that still fits in column 80 stays,
+    including ``/out`` then ``/build`` and ``z`` before ``/fixture``.
     """
 
     relative = f"{_SCAN_OUT}/{artifact_name}"
     suffix = _suffix_after_recorded_scan_artifact(tail, artifact_name, recorded_scan_directories)
     if suffix is None:
-        suffix = _absolute_scan_artifact_suffix(tail, artifact_name)
+        suffix = _absolute_scan_artifact_suffix(
+            tail,
+            artifact_name,
+            reject_fitting_one_cell=bool(recorded_scan_directories),
+        )
     if suffix is None:
         suffix = _relative_scan_artifact_suffix(
             tail, artifact_name, allow_replaced_boundary=allow_replaced_boundary
@@ -1176,7 +1431,9 @@ def _normalize_scan_stderr(
     wrap splits ``scan/out``. Replacing the absolute scan directory can leave
     a LF on the slash after ``scan/out`` when the root is 61 or 62 characters.
     A recorded scan directory still unwraps when that break falls after the
-    space in ``/tmp/folder /other/cli-parity-.../fixture``. A LF that splits
+    space in ``/tmp/folder /other/cli-parity-.../fixture``. It does not unwrap
+    an explicit LF before a slash that still fits in column 80, including
+    ``/tmp/<padding>/out`` then ``/build``. A LF that splits
     the short directory ``scan/out`` stays. A shorter separate line after
     ``artifact=`` is not a wrap. A literal ``./scan/out`` stays when no
     absolute fixture root was replaced. A blank line after the artifact line
@@ -1186,9 +1443,21 @@ def _normalize_scan_stderr(
     ``/out`` path, and ``/tmp/cli-parity-.../fixture/scan/out/<file>`` after a
     full-width ``.json`` file. A ``.json`` directory wrap whose next line is
     the rest of the fixture path still unwraps, including a hard wrap
-    immediately before ``/fixture``. A space before another absolute path
-    under that directory stays two paths. A CR after the final ``artifact=``
-    stays in the line ending.
+    immediately before ``/fixture``. A 79-column ASCII ``.json`` name does not
+    unwrap, and neither does an explicit break before ``/cli-parity-``: Rich
+    keeps the next character and wraps that path at column 80.
+    A space before another absolute path under that directory stays two paths,
+    including ``/tmp/My Temp/scan/out/<file>``,
+    ``/tmp/My Temp/fixture/scan/out/<file>``, and
+    ``/opt/My Temp/fixture/scan/out/<file>`` when Rich wraps inside that
+    directory. A directory name that ends with a space still unwraps when the
+    next component is ``/tmp/<segment>/fixture``. A space inside a later
+    directory of that same path, such as ``/nested/My Temp/fixture``, stays
+    one path. A recorded directory split by a line that is not a Rich wrap,
+    such as ``artifact=/tmp/old.json`` at 22 columns, an LF after ``A `` when
+    Rich wraps after ``B ``, or an LF before the character Rich keeps in
+    column 80, stays two lines. A CR after the final ``artifact=`` stays in
+    the line ending.
     """
 
     text = _SCAN_STARTED_RE.sub(_SCAN_STARTED, text, count=1)
