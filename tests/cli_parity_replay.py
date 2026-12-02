@@ -28,6 +28,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from rich.cells import cell_len
+
 CASE_FILES: dict[str, tuple[str, ...]] = {
     "scan": ("exit_code", "stdout", "stderr", "artifact.json", "artifact.html"),
     "replay-trace": ("exit_code", "stdout", "stderr", "artifact.json", "artifact.html"),
@@ -661,20 +663,9 @@ def _is_blank_break(text: str, index: int, length: int) -> bool:
 
 
 def _terminal_cells(text: str) -> int:
-    """Return how many terminal columns ``text`` occupies.
+    """Measure the whole line with Rich, including joined emoji sequences."""
 
-    Rich wraps on cells, not Python characters. East Asian wide and fullwidth
-    characters occupy two columns. Combining marks occupy none, which is why a
-    prefix Rich measures as 47 cells is not a full line. Ambiguous characters
-    stay one column, which is how the parity console measures them.
-    """
-
-    cells = 0
-    for char in text:
-        if unicodedata.category(char) in {"Mn", "Me"}:
-            continue
-        cells += 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
-    return cells
+    return cell_len(text)
 
 
 def _rich_word_cells(text: str, start: int) -> int:
@@ -768,11 +759,13 @@ def _physical_line_is_rich_wrap(text: str, break_index: int) -> bool:
     start = _line_start(text, break_index)
     line = text[start:break_index]
     measured = line if start else f"{_ARTIFACT_MARKER}{line}"
+    cells = _terminal_cells(measured)
+    if cells > _TERMINAL_WIDTH:
+        return False
     if _ends_with_wrap_space(line):
-        remaining = _TERMINAL_WIDTH - _terminal_cells(measured)
+        remaining = _TERMINAL_WIDTH - cells
         nxt = break_index + _line_break_length(text, break_index)
         return _rich_word_cells(text, nxt) > remaining
-    cells = _terminal_cells(measured)
     if cells == _TERMINAL_WIDTH:
         return True
     if cells != _TERMINAL_WIDTH - 1:
@@ -975,7 +968,7 @@ def _is_fixture_root_continuation(body: str, *, separated_by_space: bool) -> boo
 
 
 def _is_second_absolute_artifact(
-    text: str, artifact_name: str, *, separated_by_space: bool
+    text: str, artifact_name: str, *, preceding: str | None = None
 ) -> bool:
     """True when ``text`` is another absolute path that ends at the artifact.
 
@@ -997,7 +990,14 @@ def _is_second_absolute_artifact(
     body = text[: -len(suffix)]
     if not body.startswith("/") or body == "/":
         return False
-    return not _is_fixture_root_continuation(body, separated_by_space=separated_by_space)
+    # A spaced absolute path after a completed path has its own root.
+    if (
+        preceding is not None
+        and not _open_directory_before_space(preceding)
+        and any(unicodedata.category(char) == "Zs" for char in body)
+    ):
+        return True
+    return not _is_fixture_root_continuation(body, separated_by_space=preceding is not None)
 
 
 def _following_text_is_second_artifact(tail: str, index: int, artifact_name: str) -> bool:
@@ -1009,7 +1009,7 @@ def _following_text_is_second_artifact(tail: str, index: int, artifact_name: str
     following = _join_hard_wrapped(tail, nxt)
     if _spaced_tail_continues_open_directory(tail[:index], following, artifact_name):
         return False
-    return _is_second_absolute_artifact(following, artifact_name, separated_by_space=True)
+    return _is_second_absolute_artifact(following, artifact_name, preceding=tail[:index])
 
 
 def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> bool:
@@ -1024,9 +1024,7 @@ def _is_separate_artifact_line(tail: str, start: int, artifact_name: str) -> boo
 
     if start >= len(tail):
         return False
-    return _is_second_absolute_artifact(
-        _join_hard_wrapped(tail, start), artifact_name, separated_by_space=False
-    )
+    return _is_second_absolute_artifact(_join_hard_wrapped(tail, start), artifact_name)
 
 
 def _break_continues_absolute_path(
@@ -1074,7 +1072,7 @@ def _space_splits_absolute_paths(tail: str, index: int, artifact_name: str) -> b
     following = _join_hard_wrapped(tail, index + 1)
     if _spaced_tail_continues_open_directory(tail[:index], following, artifact_name):
         return False
-    return _is_second_absolute_artifact(following, artifact_name, separated_by_space=True)
+    return _is_second_absolute_artifact(following, artifact_name, preceding=tail[:index])
 
 
 def _is_wrap_lf(text: str, index: int) -> bool:
