@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0
+
 - Document the AdapterMux certification run for Explorer as the external client
   of the coexistence cells. The procedure records a row for broadcast
   reception, START/SEND, per-symbol echo, and raw escape pairs, keeps evidence

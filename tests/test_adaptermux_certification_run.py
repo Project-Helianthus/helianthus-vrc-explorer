@@ -660,9 +660,9 @@ class AdapterMuxCertificationRunTests(unittest.TestCase):
 
     def test_changelog_links_the_procedure(self) -> None:
         text = _CHANGELOG.read_text(encoding="utf-8")
-        unreleased = text.split("## Unreleased\n", 1)[1].split("\n## ", 1)[0]
-        self.assertEqual(_link_errors(unreleased, _CHANGELOG_LINK), [])
-        mutated = unreleased.replace(_CHANGELOG_LINK, "", 1)
+        release = text.split("## 0.7.0\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(_link_errors(release, _CHANGELOG_LINK), [])
+        mutated = release.replace(_CHANGELOG_LINK, "", 1)
         self.assertEqual(
             _link_errors(mutated, _CHANGELOG_LINK),
             [f"missing link: {_CHANGELOG_LINK}"],

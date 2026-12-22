@@ -121,6 +121,8 @@ def test_scan_captured_crlf_is_not_the_recorded_difference(
     _capture_scan(result, {"produced": {}})
     for name in ("exit_code", "stdout", "stderr"):
         (result / name).write_bytes((expected_dir / name).read_bytes())
+    released_stderr = (expected_dir / "stderr").read_bytes()
+    (result / "stderr").write_bytes(released_stderr.replace(b"v0.6.2", b"v0.7.0", 1))
     (result / "meta.json").write_text(_scan_stderr_meta(artifact), encoding="utf-8")
     normalized = normalize_result(result)
     assert b"\r\n" in (normalized / "artifact.json").read_bytes()

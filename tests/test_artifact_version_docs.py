@@ -34,9 +34,9 @@ def _assert_current_scan_version(text: str, expected: str) -> None:
 
 def _current_documents() -> dict[str, str]:
     changelog = (_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    unreleased = changelog.split("## Unreleased\n", 1)[1].split("\n## ", 1)[0]
+    release = changelog.split("## 0.7.0\n", 1)[1].split("\n## ", 1)[0]
     return {
-        "CHANGELOG.md (Unreleased)": unreleased,
+        "CHANGELOG.md (0.7.0)": release,
         "docs/shared-evidence-contract.md": (_ROOT / "docs/shared-evidence-contract.md").read_text(
             encoding="utf-8"
         ),

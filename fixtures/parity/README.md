@@ -31,7 +31,7 @@ stored in `meta.replay_trace.source_path` (and the same absolute string in the H
 `scan`, `replay-trace`, and `browse`. Those three keep the released files unchanged and commit the
 unified diff under `recorded-difference/`. That diff is not a replacement expected file. The parity
 test is an expected failure while the diff is unchanged, and a failure when the diff changes. JSON
-diffs are stored as text. HTML diffs are stored as
+and standard error diffs are stored as text. HTML diffs are stored as
 `diff_lines` JSON because the report text contains trailing spaces; the test joins those lines with
 newlines before comparing.
 
@@ -39,6 +39,8 @@ newlines before comparing.
 tree, and the bundled profile gains `api_revision_raw` `"1"` and `api_version_raw` `"1"`.
 `scan` `artifact.html` carries those artifact fields, adds a `.status-only` style, and uses the
 current report script.
+`scan` standard error: the first line is `helianthus-vrc-explorer v0.6.2` in the released file and
+`helianthus-vrc-explorer v0.7.0` on the current tree. No other line differs.
 
 `replay-trace` `artifact.json`: `meta.replay_trace.source_path` is `replay-trace/input.trace` on
 both sides. `schema_version` is `2.3` in the released file and `2.5` on the current tree.
@@ -49,7 +51,8 @@ both sides. `schema_version` is `2.3` in the released file and `2.5` on the curr
 `browse` `handoff.json`: `schema_version` is `2.3` in the released file and `2.5` on the current
 tree. Register `0x0035` changes type `HTI` to `TIME_HMS_U8X3` and gains `codec_migration`.
 Register `0x00da` changes type `HDA:3` to `DATE_DMY_U8X3` and gains `codec_migration`. Exit status
-and both streams match for all three cases.
+and standard output match for all three cases. Standard error matches for `replay-trace` and
+`browse`.
 
 ## `scan`
 

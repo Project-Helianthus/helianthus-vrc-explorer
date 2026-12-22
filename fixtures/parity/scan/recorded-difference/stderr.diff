@@ -1,0 +1,8 @@
+--- tag/stderr
++++ head/stderr
+@@ -1,4 +1,4 @@
+-helianthus-vrc-explorer v0.6.2
++helianthus-vrc-explorer v0.7.0
+ Scanning VRC Regulator (B524) at address 0x15
+ Device: n/a
+ Model: n/a
