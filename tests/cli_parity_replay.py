@@ -50,7 +50,7 @@ CASE_FILES: dict[str, tuple[str, ...]] = {
 # ``expected/`` stays the released output. ``recorded-difference/`` is the
 # unified diff of that mismatch, not a replacement golden.
 RECORDED_DIFFERENCE_FILES: dict[str, tuple[str, ...]] = {
-    "scan": ("artifact.json", "artifact.html"),
+    "scan": ("stderr", "artifact.json", "artifact.html"),
     "replay-trace": ("artifact.json", "artifact.html"),
     "browse": ("handoff.json",),
 }
