@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Test only: the CLI parity replay runs at a terminal width at which no path
+  wraps and replaces only the exact recorded paths. It no longer rejoins wrapped
+  lines. The released recordings differ from the earlier ones only in unwrapped
+  lines. Explorer behaviour is unchanged.
+
 ## 0.7.0
 
 - Document the AdapterMux certification run for Explorer as the external client
