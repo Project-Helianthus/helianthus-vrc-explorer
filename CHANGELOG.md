@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The Browser detail panel and the HTML report show the unit of a B524 register
+  from a packaged table per controller family (`b524_register_units.csv`, with
+  scale, offset, expected width, codec and qualification). The units are
+  candidates (`candidate_unqualified`). A unit is shown only for a stored value
+  with the table's codec and width. When the artifact names no controller
+  family, a unit is shown only where both families have the same row. The unit
+  is read when the view is built; the artifact schema and stored artifacts do
+  not change.
 - Test only: the ENH parser, the escape decoder, the B524 value parser and the
   trace loader are tested with generated input (fixed seed, fixed number of
   cases). The headless browser test waits for the tabs to be hidden, for a

@@ -15,6 +15,7 @@ from ..schema.b524_register_name_correspondence import (
     bundled_b524_register_name_correspondence,
 )
 from ..schema.b524_register_names import apply_b524_canonical_register_names
+from ..schema.b524_register_units import artifact_controller_family, b524_entry_unit
 from ..schema.b524_value_labels import apply_b524_value_labels
 from ..schema.parameter_descriptions import attach_bundled_descriptions, description_profile
 from . import report_assets
@@ -98,6 +99,48 @@ def _entry_evidence_rows(artifact: dict[str, Any]) -> list[list[Any]]:
         if explicit or any(value != UNKNOWN for value in values):
             rows.append([op, gg, ii, rr, *values, explicit])
     return rows
+
+
+def _entry_unit_rows(artifact: dict[str, Any]) -> list[list[str]]:
+    """Resolve the register units of the stored values for client-side lookup.
+
+    Rows are ``[op, group, instance, register, unit, codec, qualification]`` using the
+    artifact's own selector keys. Purely presentational, resolved for this render only
+    -- never written into the scan artifact.
+    """
+    family = artifact_controller_family(artifact)
+    rows: list[list[str]] = []
+    for op, gg, ii, rr, entry in iter_register_entries(artifact):
+        try:
+            opcode, group, register = (int(value, 0) for value in (op, gg, rr))
+        except (ValueError, TypeError):
+            continue
+        unit = b524_entry_unit(entry, family=family, opcode=opcode, group=group, register=register)
+        if unit is not None:
+            rows.append([op, gg, ii, rr, unit.unit, unit.codec, unit.qualification])
+    return rows
+
+
+# Report script fragments for register units. Both are empty when no stored value has a
+# unit, so such a report carries no unit code.
+_UNIT_TABLE_SCRIPT = """
+      const B524_ENTRY_UNITS = new Map(__ROWS__.map(
+        ([op, gg, ii, rr, unit, codec, qualification]) => [
+          JSON.stringify([op, gg, ii, rr]),
+          {unit, codec, qualification},
+        ]
+      ));"""
+
+_UNIT_CELL_SCRIPT = """
+              const entryUnit = B524_ENTRY_UNITS.get(
+                JSON.stringify([opKey, groupKey, iiKey, rrKey]),
+              );
+              if (entryUnit && entryUnit.codec === selectedType) {
+                const unitEl = document.createElement("div");
+                unitEl.className = "cell-raw";
+                unitEl.textContent = `Unit: ${entryUnit.unit} (${entryUnit.qualification})`;
+                td.appendChild(unitEl);
+              }"""
 
 
 def _entry_evidence_labels() -> dict[str, str]:
@@ -203,6 +246,7 @@ def render_html_report(artifact: dict[str, Any], *, title: str | None = None) ->
     # Grade and provenance are what the artifact retains: resolve them before the display passes
     # below normalise or annotate descriptions.
     entry_evidence = _entry_evidence_rows(artifact)
+    entry_units = _entry_unit_rows(artifact)
     apply_b524_value_labels(artifact)
     operations = artifact.get("operations")
     if isinstance(operations, dict):
@@ -289,6 +333,12 @@ def render_html_report(artifact: dict[str, Any], *, title: str | None = None) ->
                 "__B524_DOCS_CATALOG_NAMES__": _json_for_html(_docs_catalog_json_map(artifact)),
                 "__B524_ENTRY_EVIDENCE__": _json_for_html(entry_evidence),
                 "__B524_ENTRY_EVIDENCE_LABELS__": _json_for_html(_entry_evidence_labels()),
+                "__B524_UNIT_TABLE__": (
+                    _UNIT_TABLE_SCRIPT.replace("__ROWS__", _json_for_html(entry_units))
+                    if entry_units
+                    else ""
+                ),
+                "__B524_UNIT_CELL__": _UNIT_CELL_SCRIPT if entry_units else "",
                 "__OBSERVED_NAME_CAVEAT__": _json_for_html(OBSERVED_NAME_CAVEAT),
                 "__B524_CIRCUIT_II_MIN__": (
                     "0"

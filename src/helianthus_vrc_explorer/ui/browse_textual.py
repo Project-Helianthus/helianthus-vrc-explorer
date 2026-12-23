@@ -33,6 +33,7 @@ from ..scanner.b524_parameter_writes import (
 )
 from ..scanner.browser_session import BrowserSession, BrowserTransportConfig
 from ..schema.b524_register_name_correspondence import b524_register_name_correspondence
+from ..schema.b524_register_units import artifact_controller_family
 from ..schema.description_profile_reminder import (
     describe_non_exact_remote_rows,
     remote_absent_count,
@@ -1155,6 +1156,7 @@ if _TEXTUAL_IMPORT_ERROR is None:
                     correspondence=correspondence,
                     operation_view=operation_view,
                     type_override=self._type_override_for_row(row),
+                    controller_family=artifact_controller_family(self._artifact),
                 )
             content.update(_render_detail_sections(sections))
 
