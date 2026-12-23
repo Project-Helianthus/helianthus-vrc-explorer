@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Test only: the ENH parser, the escape decoder, the B524 value parser and the
+  trace loader are tested with generated input (fixed seed, fixed number of
+  cases). The headless browser test waits for the tabs to be hidden, for a
+  limited number of steps. Explorer behaviour is unchanged.
 - Test only: the CLI parity replay runs at a terminal width at which no path
   wraps and replaces only the exact recorded paths. It no longer rejoins wrapped
   lines. The released recordings differ from the earlier ones only in unwrapped

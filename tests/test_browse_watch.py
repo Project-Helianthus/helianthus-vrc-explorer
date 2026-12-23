@@ -15,6 +15,8 @@ from helianthus_vrc_explorer.ui.browse_textual import (
     run_browse_from_artifact,
 )
 
+_MAX_PAUSES = 50
+
 
 def test_parse_watch_interval_accepts_supported_values() -> None:
     assert parse_watch_interval("250ms") == 0.25
@@ -148,7 +150,11 @@ def test_headless_browse_hides_config_state_tabs_for_system_information() -> Non
         async with app.run_test() as pilot:
             tree = app.query_one("#browse-tree")
             tree.select_node(app._tree_node_by_ref["b524:section:system_information"])
-            await pilot.pause()
+            # A slow machine can need more than one pause to handle the selection.
+            for _ in range(_MAX_PAUSES):
+                await pilot.pause()
+                if app.query_one("#browse-tabs", Tabs).display is False:
+                    break
             assert app.query_one("#browse-tabs", Tabs).display is False
             assert [row.row_id for row in app._table_rows] == ["b524:system_information:0x0000"]
 
