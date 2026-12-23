@@ -10,7 +10,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from ..schema.b524_value_labels import bundled_b524_value_labels
+from ..schema.b524_value_labels import (
+    b524_entry_value_labels,
+    b524_value_labels_complete,
+    is_b524_table_annotation,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +33,17 @@ class ParameterEnumChoice:
         return f"{self.label} ({self.value}){suffix}"
 
 
+def _table_options(
+    entry: dict[str, Any], complete_only: bool, **selector: Any
+) -> list[dict[str, Any]]:
+    if complete_only and not b524_value_labels_complete(**selector):
+        return []
+    return [
+        {"value": code, "label": item.label}
+        for code, item in b524_entry_value_labels(entry, **selector).items()
+    ]
+
+
 def parameter_enum_choices(
     entry: dict[str, Any],
     *,
@@ -36,15 +51,24 @@ def parameter_enum_choices(
     group: int,
     register: int,
     description: dict[str, Any] | None,
+    family: str | None = None,
+    complete_only: bool = False,
 ) -> list[ParameterEnumChoice]:
-    """Keep every named code, including disabled choices and unknown gates."""
+    """Keep every named code, including disabled choices and unknown gates.
+
+    ``complete_only`` leaves out a table that holds only what the families share,
+    so that a picker never offers part of a list.
+    """
     rows = entry.get("enum_options")
     if not isinstance(rows, list):
-        rows = [
-            {"value": code, "label": item.label}
-            for (op, gg, rr, code), item in bundled_b524_value_labels().items()
-            if (op, gg, rr) == (read_opcode, group, register)
-        ]
+        rows = _table_options(
+            entry,
+            complete_only,
+            family=family,
+            opcode=read_opcode,
+            group=group,
+            register=register,
+        )
     if not rows and entry.get("type") == "BOOL":
         rows = [{"value": 0, "label": "OFF"}, {"value": 1, "label": "ON"}]
     choices = []
@@ -104,22 +128,20 @@ def record_offline_edit(
 
 
 def parameter_value_display(
-    entry: dict[str, Any], *, opcode: int, group: int, register: int
+    entry: dict[str, Any], *, opcode: int, group: int, register: int, family: str | None = None
 ) -> str:
     value = entry.get("value")
+    # A stored table label is resolved again for this family and width.
+    stored_label = is_b524_table_annotation(entry)
     resolved = entry.get("enum_resolved_name")
-    if isinstance(resolved, str) and resolved:
+    if isinstance(resolved, str) and resolved and not stored_label:
         return f"{resolved} ({value})"
-    choices = parameter_enum_choices(
-        entry,
-        read_opcode=opcode,
-        group=group,
-        register=register,
-        description=None,
+    selector: dict[str, Any] = dict(
+        read_opcode=opcode, group=group, register=register, family=family
     )
-    for choice in choices:
+    for choice in parameter_enum_choices(entry, description=None, **selector):
         if value == choice.value:
             return f"{choice.label} ({choice.value})"
-    if choices:
+    if parameter_enum_choices(entry, description=None, complete_only=True, **selector):
         return f"UNKNOWN ({value})"
-    return str(entry.get("value_display", value))
+    return str(value if stored_label else entry.get("value_display", value))

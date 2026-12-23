@@ -120,7 +120,9 @@ def _header_section(row: RegisterRow, entry: dict[str, Any] | None) -> DetailSec
     return DetailSection(title="", rows=rows)
 
 
-def _interpreted_value_text(row: RegisterRow, entry: dict[str, Any] | None) -> str:
+def _interpreted_value_text(
+    row: RegisterRow, entry: dict[str, Any] | None, controller_family: str | None
+) -> str:
     """Prefer a live entry's own interpreted value over the hydrated row text.
 
     `row.value_text` is a snapshot taken at hydration time. When a fresher
@@ -140,7 +142,9 @@ def _interpreted_value_text(row: RegisterRow, entry: dict[str, Any] | None) -> s
             register = int(row.register_key, 0)
         except ValueError:
             return row.value_text
-        return parameter_value_display(entry, opcode=opcode, group=group, register=register)
+        return parameter_value_display(
+            entry, opcode=opcode, group=group, register=register, family=controller_family
+        )
     return entry_display_value_text(entry)
 
 
@@ -162,10 +166,17 @@ def _evidence_grade_rows(
 
 
 def _value_section(
-    row: RegisterRow, entry: dict[str, Any] | None, type_override: str | None = None
+    row: RegisterRow,
+    entry: dict[str, Any] | None,
+    type_override: str | None = None,
+    controller_family: str | None = None,
 ) -> DetailSection:
     overridden = manual_override_value(entry, type_override)
-    interpreted = str(overridden) if overridden is not None else _interpreted_value_text(row, entry)
+    interpreted = (
+        str(overridden)
+        if overridden is not None
+        else _interpreted_value_text(row, entry, controller_family)
+    )
     rows: list[DetailRow] = [
         DetailRow("Interpreted", interpreted),
         DetailRow("RAW", (entry.get("raw_hex") if entry else None) or row.raw_hex or "—"),
@@ -569,7 +580,10 @@ def _unit_section(row: RegisterRow, register_unit: B524RegisterUnit | None = Non
 
 
 def _enumeration_section(
-    row: RegisterRow, entry: dict[str, Any] | None, description: dict[str, Any] | None
+    row: RegisterRow,
+    entry: dict[str, Any] | None,
+    description: dict[str, Any] | None,
+    controller_family: str | None,
 ) -> DetailSection | None:
     if entry is None or not _has_concrete_selector(row):
         return None
@@ -582,10 +596,15 @@ def _enumeration_section(
         register = int(row.register_key, 0)
     except ValueError:
         return None
-    # Same call the edit dialog makes, so a choice it disables is shown here
-    # with the same reason.
+    # The lookup the edit dialog makes, so a choice it disables is shown here
+    # with the same reason. Without a family this lists the shared codes too.
     choices = parameter_enum_choices(
-        entry, read_opcode=opcode, group=group, register=register, description=description
+        entry,
+        read_opcode=opcode,
+        group=group,
+        register=register,
+        description=description,
+        family=controller_family,
     )
     if not choices:
         return None
@@ -701,7 +720,7 @@ def register_detail_sections(
 
     sections: list[DetailSection] = [
         _header_section(row, entry),
-        _value_section(row, entry, type_override),
+        _value_section(row, entry, type_override, controller_family),
     ]
     type_section = _type_section(entry)
     if type_section is not None:
@@ -736,7 +755,7 @@ def register_detail_sections(
         _unit_section(row, _register_unit(row, entry, controller_family, type_override))
     )
 
-    enumeration = _enumeration_section(row, entry, description)
+    enumeration = _enumeration_section(row, entry, description, controller_family)
     if enumeration is not None:
         sections.append(enumeration)
 

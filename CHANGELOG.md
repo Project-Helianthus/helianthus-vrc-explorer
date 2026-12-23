@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Coded B524 values show their documented meaning beside the number, per
+  controller family (`b524_value_labels.csv` now has `family` and `width`
+  columns and holds the documented value tables of the register matrix). The
+  labels are candidates (`candidate_unqualified`). A label is shown only for a
+  stored number of the documented width. When the artifact names no controller
+  family, a label is shown only where both families have the same row, so
+  meanings known for one family only (for example the ventilation modes) are no
+  longer shown for such artifacts, including every replayed trace. The Browser
+  offers a value picker only for a list that is complete for the artifact. The
+  five registers whose value width is documented as unresolved stay numbers.
 - The Browser detail panel and the HTML report show the unit of a B524 register
   from a packaged table per controller family (`b524_register_units.csv`, with
   scale, offset, expected width, codec and qualification). The units are

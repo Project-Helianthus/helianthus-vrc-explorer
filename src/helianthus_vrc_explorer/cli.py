@@ -6,6 +6,7 @@ import json
 import math
 import struct
 import sys
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from importlib import resources
@@ -38,7 +39,12 @@ from .scanner.collaborators import ScanPlanners, TextualScanPlanner
 from .scanner.director import GROUP_CONFIG, classify_groups, discover_groups
 from .scanner.planner_model import PlannerPreset
 from .scanner.register import is_instance_present
-from .scanner.scan import PlannerUiMode, default_output_filename, scan_vrc
+from .scanner.scan import (
+    PlannerUiMode,
+    _apply_contextual_enum_annotations,
+    default_output_filename,
+    scan_vrc,
+)
 from .schema.ebusd_csv import EbusdCsvSchema
 from .schema.myvaillant_map import MyvaillantRegisterMap
 from .schema.parameter_descriptions import attach_bundled_descriptions
@@ -691,6 +697,15 @@ def scan(
     )
 
 
+def _record_scan_identity(
+    artifact: dict[str, Any], meta: dict[str, Any], identity: Mapping[str, str]
+) -> None:
+    meta["identity"] = dict(identity)
+    meta["resolved_identity"] = dict(identity)
+    # The labels of one controller family need the identity recorded above.
+    _apply_contextual_enum_annotations(artifact)
+
+
 def _scan_configured(
     *,
     transport_protocol: str = _DEFAULT_TRANSPORT_PROTOCOL,
@@ -989,8 +1004,7 @@ def _scan_configured(
             if myvaillant_map_source:
                 sources_obj.append(myvaillant_map_source)
         if identity_for_artifact is not None:
-            meta_obj["identity"] = dict(identity_for_artifact)
-            meta_obj["resolved_identity"] = dict(identity_for_artifact)
+            _record_scan_identity(artifact, meta_obj, identity_for_artifact)
 
     attach_bundled_descriptions(artifact)
     output_dir.mkdir(parents=True, exist_ok=True)

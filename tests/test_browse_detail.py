@@ -71,14 +71,20 @@ def test_header_and_value_sections_render_name_address_status_and_raw() -> None:
     row = _row()
     entry = {
         "read_opcode": "0x02",
-        "type": "UCH",
+        "type": "UIN",
         "value": 2,
-        "raw_hex": "02",
+        "raw_hex": "0200",
         "flags": 3,
         "flags_access": "writable_visible",
         "response_state": "active",
     }
-    sections = register_detail_sections(row=row, entry=entry, description=None, correspondence=None)
+    sections = register_detail_sections(
+        row=row,
+        entry=entry,
+        description=None,
+        correspondence=None,
+        controller_family="VRC720",
+    )
 
     header = sections[0]
     assert header.title == ""
@@ -91,7 +97,7 @@ def test_header_and_value_sections_render_name_address_status_and_raw() -> None:
     assert value is not None
     value_text = " ".join(f"{r.label} {r.value}" for r in value.rows)
     assert "NORMAL (2)" in value_text
-    assert "02" in value_text
+    assert "0200" in value_text
 
 
 def test_type_section_uses_codec_label_table() -> None:
@@ -798,24 +804,24 @@ def test_docs_catalog_names_survive_legacy_migration_without_read_opcode() -> No
 def test_enumeration_uses_migrated_namespace_without_read_opcode() -> None:
     from helianthus_vrc_explorer.ui.browse_store import BrowseStore
 
-    entry = {"type": "UCH", "value": 2, "flags_access": "writable_visible"}
+    entry = {"type": "UIN", "value": 2, "raw_hex": "0200", "flags_access": "writable_visible"}
     artifact = {"groups": {"0x09": {"instances": {"0x01": {"registers": {"0x0002": entry}}}}}}
     store = BrowseStore.from_artifact(artifact)
     row = next(row for row in store.rows if row.register_key == "0x0002")
     assert row.address.read_opcode is None
     assert row.namespace_key == "0x02"
 
-    enumeration = _section(
-        register_detail_sections(row=row, entry=entry, description=None), "ENUMERATION"
+    detail = register_detail_sections(
+        row=row, entry=entry, description=None, controller_family="VRC720"
     )
+    enumeration = _section(detail, "ENUMERATION")
     assert enumeration is not None
     assert {item.label: item.value for item in enumeration.rows} == {
         "1": "TIME_CONTROLLED (1)",
         "2": "NORMAL (2)",
         "3": "REDUCED (3)",
     }
-    sections = register_detail_sections(row=row, entry=entry, description=None)
-    value = _section(sections, "VALUE")
+    value = _section(detail, "VALUE")
     assert value is not None
     assert {item.label: item.value for item in value.rows}["Interpreted"] == "NORMAL (2)"
 
