@@ -32,7 +32,7 @@
       // server-side by the shared rules in ui/evidence_display.py. Only the interactive row
       // override is applied here, and only to a cell whose retained bytes decode under it; a cell without one
       // reads back as Unknown.
-      const B524_ENTRY_EVIDENCE_LABELS = __B524_ENTRY_EVIDENCE_LABELS__;
+      const B524_ENTRY_EVIDENCE_LABELS = __B524_ENTRY_EVIDENCE_LABELS__;__B524_UNIT_TABLE__
       const B524_ENTRY_EVIDENCE = new Map(__B524_ENTRY_EVIDENCE__.map(
         ([op, gg, ii, rr, grade, provenance, decoded, explicit]) => [
           JSON.stringify([op, gg, ii, rr]),
@@ -2070,7 +2070,7 @@
                 valueEl.classList.add("cell-value-muted");
               }
               valueEl.textContent = valueTxt;
-              td.appendChild(valueEl);
+              td.appendChild(valueEl);__B524_UNIT_CELL__
 
               if (statusKind === "status_only") {
                 const rawEl = document.createElement("div");

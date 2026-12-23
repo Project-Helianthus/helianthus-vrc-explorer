@@ -30,6 +30,7 @@ from ..schema.b524_register_name_correspondence import (
     B524RegisterNameCorrespondence,
     b524_docs_catalog_correspondence,
 )
+from ..schema.b524_register_units import B524RegisterUnit, b524_entry_unit
 from ..schema.myvaillant_map import MyvaillantRegisterName
 from .b524_operation_reads import OPERATION_EXPORT_BY_SECTION, OperationReadView
 from .browse_models import RegisterRow, TreeNodeRef
@@ -39,6 +40,7 @@ from .evidence_display import (
     OVERRIDE_NOTE,
     PROVENANCE_LABEL,
     entry_evidence_display,
+    manual_override_applies,
     manual_override_value,
 )
 from .parameter_editor import parameter_enum_choices, parameter_value_display
@@ -527,7 +529,39 @@ def _names_section(
     return DetailSection(title="NAMES", rows=tuple(rows))
 
 
-def _unit_section(row: RegisterRow) -> DetailSection:
+def _register_unit(
+    row: RegisterRow,
+    entry: dict[str, Any] | None,
+    controller_family: str | None,
+    type_override: str | None,
+) -> B524RegisterUnit | None:
+    if row.protocol != "b524" or not _has_concrete_selector(row):
+        return None
+    try:
+        opcode = int(row.effective_opcode or "", 0)
+        group = int(row.group_key or "", 0)
+        register = int(row.register_key, 0)
+    except ValueError:
+        return None
+    unit = b524_entry_unit(
+        entry, family=controller_family, opcode=opcode, group=group, register=register
+    )
+    # A value shown under another codec is not the value the unit describes.
+    if (
+        unit is not None
+        and manual_override_applies(entry, type_override)
+        and type_override != unit.codec
+    ):
+        return None
+    return unit
+
+
+def _unit_section(row: RegisterRow, register_unit: B524RegisterUnit | None = None) -> DetailSection:
+    if register_unit is not None:
+        return DetailSection(
+            title="UNIT",
+            rows=(DetailRow("Unit", register_unit.unit, note=register_unit.qualification),),
+        )
     unit = row.unit.strip() if row.unit else ""
     if not unit or unit == "n/a":
         unit = "not recorded"
@@ -624,11 +658,13 @@ def register_detail_sections(
     correspondence: B524RegisterNameCorrespondence | None = None,
     operation_view: OperationReadView | None = None,
     type_override: str | None = None,
+    controller_family: str | None = None,
 ) -> tuple[DetailSection, ...]:
     """Build the ordered, omit-when-empty detail sections for one register row.
 
     ``type_override`` is the row's saved manual type override, if any; it is shown as a
     separate Hypothesis interpretation, and only when ``entry`` holds the selected cell.
+    ``controller_family`` is the family the artifact names, else ``None``.
     """
 
     if operation_view is not None:
@@ -696,7 +732,9 @@ def register_detail_sections(
 
     sections.append(_edit_section(entry, row))
     sections.append(_names_section(row, correspondence))
-    sections.append(_unit_section(row))
+    sections.append(
+        _unit_section(row, _register_unit(row, entry, controller_family, type_override))
+    )
 
     enumeration = _enumeration_section(row, entry, description)
     if enumeration is not None:
