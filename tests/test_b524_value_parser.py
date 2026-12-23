@@ -1,7 +1,34 @@
 # Plain-byte calendar/clock tests use the neutral codecs; BCD labels are distinct.
+import random
+
 import pytest
 
 from helianthus_vrc_explorer.protocol.parser import ValueParseError, parse_typed_value
+from tests.generated_input import (
+    SEED,
+    mutate,
+    printing_input_on_failure,
+    random_bytes,
+)
+
+_GENERATED_CASES = 5000
+_VALID_VALUES = (
+    ("EXP", "0000803f"),
+    ("UIN", "3412"),
+    ("UCH", "7f"),
+    ("I8", "ff"),
+    ("I16", "ffff"),
+    ("U32", "01000000"),
+    ("I32", "ffffffff"),
+    ("BOOL", "01"),
+    ("HEX:2", "3412"),
+    ("HEX:4", "01020304"),
+    ("STR:*", "7a6f6e6500"),
+    ("DATE_DMY_U8X3", "06021a"),
+    ("TIME_HMS_U8X3", "0f0525"),
+    ("FW", "080500"),
+    ("FWU", "080500"),
+)
 
 
 def test_parse_exp_float32le() -> None:
@@ -125,3 +152,28 @@ def test_parse_malformed_values_raise(type_spec: str, data_hex: str) -> None:
 def test_parse_unknown_type_raises() -> None:
     with pytest.raises(ValueParseError, match=r"Unknown type spec"):
         parse_typed_value("FOO", b"")
+
+
+def test_parse_generated_input_returns_a_value_or_value_parse_error() -> None:
+    rng = random.Random(SEED)
+    outcomes: set[str] = set()
+    for case in range(_GENERATED_CASES):
+        type_spec, data_hex = rng.choice(_VALID_VALUES)
+        data = bytes.fromhex(data_hex)
+        match case % 4:
+            case 0:
+                data = random_bytes(rng, 16)
+            case 1:
+                data = mutate(rng, data)
+            case 2:
+                type_spec = mutate(rng, type_spec.encode("ascii")).decode("latin1")
+            case 3:
+                type_spec = random_bytes(rng, 16).decode("latin1")
+        with printing_input_on_failure(case, (type_spec, data)):
+            try:
+                parse_typed_value(type_spec, data)
+            except ValueParseError:
+                outcomes.add("error")
+            else:
+                outcomes.add("value")
+    assert outcomes == {"value", "error"}

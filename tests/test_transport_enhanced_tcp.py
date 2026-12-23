@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import random
 import socket
 import socketserver
 import threading
@@ -28,6 +29,7 @@ from helianthus_vrc_explorer.transport.enhanced_tcp import (
     _ENH_REQ_START,
     _ENH_RES_ERROR_EBUS,
     _ENH_RES_ERROR_HOST,
+    _ENH_RES_FAILED,
     _ENH_RES_INFO,
     _ENH_RES_RECEIVED,
     _ENH_RES_RESETTED,
@@ -44,6 +46,12 @@ from helianthus_vrc_explorer.transport.enhanced_tcp import (
     _is_retry_safe_b524_read,
 )
 from helianthus_vrc_explorer.transport.instrumented import CountingTransport
+from tests.generated_input import (
+    SEED,
+    mutate,
+    printing_input_on_failure,
+    random_bytes,
+)
 
 
 @pytest.mark.parametrize(
@@ -461,6 +469,104 @@ def test_response_telegram_decoder_treats_bare_syn_as_boundary(
 
     with pytest.raises(_EnhancedSessionError, match="unexpected SYN"):
         transport._recv_telegram_symbol(deadline=1.0)
+
+
+_GENERATED_CASES = 3000
+
+
+def _valid_enh_stream(rng: random.Random) -> bytes:
+    stream = bytearray()
+    for _ in range(rng.randint(1, 8)):
+        if rng.random() < 0.25:
+            stream.append(rng.randrange(0x80))
+            continue
+        command = rng.choice(
+            (
+                _ENH_RES_RESETTED,
+                _ENH_RES_RECEIVED,
+                _ENH_RES_STARTED,
+                _ENH_RES_INFO,
+                _ENH_RES_FAILED,
+                _ENH_RES_ERROR_EBUS,
+                _ENH_RES_ERROR_HOST,
+            )
+        )
+        stream.extend(_encode_enh(command, rng.randrange(256)))
+    return bytes(stream)
+
+
+def test_enh_parser_generated_input_returns_messages_or_transport_error() -> None:
+    rng = random.Random(SEED)
+    outcomes: set[str] = set()
+    for case in range(_GENERATED_CASES):
+        match case % 3:
+            case 0:
+                stream = random_bytes(rng, 32)
+            case 1:
+                stream = _valid_enh_stream(rng)
+            case _:
+                stream = mutate(rng, _valid_enh_stream(rng))
+        transport = EnhancedTcpTransport(EnhancedTcpConfig())
+        with printing_input_on_failure(case, stream):
+            for value in stream:
+                try:
+                    message = transport._parse_enh_byte(value)
+                except TransportError:
+                    outcomes.add("error")
+                    break
+                if message is None:
+                    continue
+                kind, command, data = message
+                assert kind in {"data", "frame"}
+                assert 0 <= command <= 0xFF
+                assert 0 <= data <= 0xFF
+                outcomes.add("value")
+    assert outcomes == {"value", "error"}
+
+
+def test_response_telegram_decoder_generated_input_returns_byte_or_transport_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rng = random.Random(SEED)
+    outcomes: set[str] = set()
+    for case in range(_GENERATED_CASES):
+        logical = random_bytes(rng, 24) + bytes(rng.choices((0xA9, 0xAA), k=2))
+        match case % 3:
+            case 0:
+                wire = random_bytes(rng, 32)
+            case 1:
+                wire = _wire_symbols(logical)
+            case _:
+                wire = mutate(rng, _wire_symbols(logical))
+        transport = EnhancedTcpTransport(EnhancedTcpConfig())
+        symbols = iter(wire)
+
+        def _receive(*, _symbols: Iterator[int] = symbols, **_kwargs: object) -> int:
+            symbol = next(_symbols, None)
+            if symbol is None:
+                raise TransportTimeout("end of generated input")
+            return symbol
+
+        monkeypatch.setattr(transport, "_recv_bus_symbol", _receive)
+        with printing_input_on_failure(case, wire):
+            decoded = bytearray()
+            # Every decoded byte consumes a symbol, so the last round must raise.
+            for _ in range(len(wire) + 1):
+                try:
+                    decoded.append(transport._recv_telegram_symbol(deadline=1.0))
+                except _EnhancedSessionError as exc:
+                    assert exc.cause in {"malformed_escape", "response_ended_before_complete"}
+                    outcomes.add("session_error")
+                    break
+                except TransportTimeout:
+                    outcomes.add("timeout")
+                    break
+                outcomes.add("value")
+            else:
+                pytest.fail("decoder returned more bytes than it received symbols")
+            if case % 3 == 1:
+                assert bytes(decoded) == logical
+    assert outcomes == {"value", "session_error", "timeout"}
 
 
 def test_ve25_crc_escape_expansion_is_correct() -> None:
