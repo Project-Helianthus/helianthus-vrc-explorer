@@ -33,6 +33,7 @@ def _artifact(*, complete_limits: bool = True) -> dict:
                 "eid": "BASV2",
                 "sw": "0507",
                 "hw": "1704",
+                "protocol_family": "VRC720",
             },
             "profile_context": {
                 "profile": "controller_b524",
@@ -52,10 +53,10 @@ def _artifact(*, complete_limits: bool = True) -> dict:
                                     "0x0002": {
                                         "name": "operating_mode",
                                         "read_opcode": "0x02",
-                                        "type": "UCH",
+                                        "type": "UIN",
                                         "value": 2,
-                                        "raw_hex": "02",
-                                        "reply_hex": "0309020002",
+                                        "raw_hex": "0200",
+                                        "reply_hex": "030902000200",
                                         "value_display": "NORMAL (2)",
                                         "enum_raw_name": "NORMAL",
                                         "enum_resolved_name": "NORMAL",
@@ -117,8 +118,8 @@ def _artifact(*, complete_limits: bool = True) -> dict:
         "codec_provenance": "selector_qualified",
         "description_opcode": "0x01",
         **selector,
-        "type": "UCH",
-        "width": 1,
+        "type": "UIN",
+        "width": 2,
         "min": 1,
         "max": 3,
         "step": 1 if complete_limits else None,
@@ -186,7 +187,7 @@ class ScriptedLiveTransport(TransportInterface):
 
 
 def _reply(value: int, *, flags: int = 3) -> bytes:
-    return bytes((flags, 0x09, 0x02, 0x00, value))
+    return bytes((flags, 0x09, 0x02, 0x00, value, 0x00))
 
 
 async def _settle(app, pilot) -> None:
@@ -291,8 +292,8 @@ def test_offline_preview_preserves_observation_and_persists(tmp_path, legacy) ->
     entry = _target_entry(artifact)
     assert (entry["value"], entry["raw_hex"], entry["reply_hex"]) == (
         2,
-        "02",
-        "0309020002",
+        "0200",
+        "030902000200",
     )
     assert entry["local_edit_preview"]["value"] == 1
     assert entry["local_edit_preview"]["device_write"] is False
@@ -300,7 +301,7 @@ def test_offline_preview_preserves_observation_and_persists(tmp_path, legacy) ->
         json.loads(output.read_text())["operations"]["0x02"]["groups"]["0x09"]["instances"]["0x01"][
             "registers"
         ]["0x0002"]["raw_hex"]
-        == "02"
+        == "0200"
     )
 
 
@@ -447,14 +448,15 @@ def test_live_write_uses_fresh_context_and_changed_enum_readback_preserves_evide
             assert "another value" in str(app.query_one("#status", Static).render())
 
     asyncio.run(exercise())
-    assert transport.writes == [bytes.fromhex("02010901020001")]
+    assert transport.writes == [bytes.fromhex("0201090102000100")]
     entry = _target_entry(artifact)
-    assert (entry["value"], entry["raw_hex"]) == (3, "03")
+    assert (entry["value"], entry["raw_hex"]) == (3, "0300")
     assert "reply_hex" not in entry
-    assert entry["observed_before_live_write"]["reply_hex"] == "0309020002"
+    assert entry["observed_before_live_write"]["reply_hex"] == "030902000200"
     assert entry["validated_readback"]["source"] == "write"
     assert "enum_resolved_name" not in entry
-    assert parameter_value_display(entry, opcode=2, group=9, register=2) == "REDUCED (3)"
+    shown = parameter_value_display(entry, opcode=2, group=9, register=2, family="VRC720")
+    assert shown == "REDUCED (3)"
     assert entry.get("written") is not True
     history = artifact["b524_parameter_write_history"]
     assert history[-1]["result"]["outcome"] == "other"
@@ -462,7 +464,7 @@ def test_live_write_uses_fresh_context_and_changed_enum_readback_preserves_evide
         json.loads(output.read_text())["b524_parameter_write_history"][-1]["result"][
             "readback_raw_hex"
         ]
-        == "03"
+        == "0300"
     )
 
 
@@ -508,7 +510,7 @@ def test_unknown_write_gets_read_only_recheck_without_resubmit(
             assert "sent no write" in status
 
     asyncio.run(exercise())
-    assert transport.writes == [bytes.fromhex("02010901020001")]
+    assert transport.writes == [bytes.fromhex("0201090102000100")]
     assert [item["kind"] for item in artifact["b524_parameter_write_history"]] == [
         "write",
         "read_only_recheck",

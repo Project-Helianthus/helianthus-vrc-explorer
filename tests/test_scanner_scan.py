@@ -520,8 +520,8 @@ def _write_fixture_group_02_dual_namespace(tmp_path: Path) -> Path:
                         "instances": {
                             "0x00": {
                                 "registers": {
-                                    "0x0001": {"raw_hex": "01", "value": 1},
-                                    "0x0002": {"raw_hex": "02", "value": 2},
+                                    "0x0001": {"raw_hex": "0100", "value": 1},
+                                    "0x0002": {"raw_hex": "0200", "value": 2},
                                     "0x0003": {"raw_hex": "01", "value": 1},
                                     "0x0006": {"raw_hex": "00", "value": 0},
                                 }

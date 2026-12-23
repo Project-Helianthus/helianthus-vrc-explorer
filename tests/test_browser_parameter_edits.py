@@ -47,7 +47,8 @@ def test_enum_choices_keep_code_labels_and_disable_range_exclusions() -> None:
     from helianthus_vrc_explorer.ui.parameter_editor import parameter_enum_choices
 
     choices = parameter_enum_choices(
-        {},
+        {"value": 1, "raw_hex": "0100"},
+        family="VRC720",
         read_opcode=2,
         group=9,
         register=2,
@@ -130,14 +131,17 @@ def test_browse_choices_are_visual_only(flag: str) -> None:
 def test_unknown_enum_code_is_displayed_without_coercion() -> None:
     from helianthus_vrc_explorer.ui.parameter_editor import parameter_value_display
 
-    assert parameter_value_display({"value": 99}, opcode=2, group=9, register=2) == "UNKNOWN (99)"
+    entry = {"value": 99, "raw_hex": "6300"}
+    shown = parameter_value_display(entry, opcode=2, group=9, register=2, family="VRC720")
+    assert shown == "UNKNOWN (99)"
 
 
 def test_nonfinite_limits_do_not_crash_enum_choices() -> None:
     from helianthus_vrc_explorer.ui.parameter_editor import parameter_enum_choices
 
     choices = parameter_enum_choices(
-        {},
+        {"value": 1, "raw_hex": "0100"},
+        family="VRC720",
         read_opcode=2,
         group=9,
         register=2,

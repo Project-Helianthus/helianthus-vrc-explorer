@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 from rich.console import Console
 
 from ..protocol.b524 import RegisterOpcode
-from ..schema.b524_value_labels import apply_b524_value_labels
+from ..schema.b524_value_labels import apply_b524_value_labels, b524_width_is_documented
 from ..schema.ebusd_csv import EbusdCsvSchema
 from ..schema.myvaillant_map import MyvaillantRegisterMap
 from ..transport.base import (
@@ -220,7 +220,9 @@ def _apply_contextual_enum_annotations(artifact: dict[str, Any]) -> None:
             )
 
             rr01 = registers.get("0x0001")
-            if isinstance(rr01, dict):
+            if isinstance(rr01, dict) and b524_width_is_documented(
+                rr01, opcode=_LOCAL_REGISTER_OPCODE, group=0x02, register=0x0001
+            ):
                 raw_value = _entry_int_value(rr01)
                 if raw_value is not None:
                     raw_name, resolved_name = _resolve_heating_circuit_type_name(raw_value)
@@ -229,7 +231,9 @@ def _apply_contextual_enum_annotations(artifact: dict[str, Any]) -> None:
                     rr01["value_display"] = f"{raw_name} ({resolved_name})"
 
             rr02 = registers.get("0x0002")
-            if isinstance(rr02, dict):
+            if isinstance(rr02, dict) and b524_width_is_documented(
+                rr02, opcode=_LOCAL_REGISTER_OPCODE, group=0x02, register=0x0002
+            ):
                 raw_value = _entry_int_value(rr02)
                 if raw_value is not None:
                     raw_name, resolved_name = _resolve_mixer_circuit_type_name(
@@ -244,7 +248,9 @@ def _apply_contextual_enum_annotations(artifact: dict[str, Any]) -> None:
                     rr02["value_display"] = f"{raw_name} ({resolved_name})"
 
             rr03 = registers.get("0x0003")
-            if isinstance(rr03, dict):
+            if isinstance(rr03, dict) and b524_width_is_documented(
+                rr03, opcode=_LOCAL_REGISTER_OPCODE, group=0x02, register=0x0003
+            ):
                 raw_value = _entry_int_value(rr03)
                 if raw_value is not None:
                     raw_name, resolved_name = _resolve_room_influence_type_name(raw_value)

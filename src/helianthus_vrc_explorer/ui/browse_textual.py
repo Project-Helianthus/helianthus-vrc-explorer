@@ -1051,6 +1051,7 @@ if _TEXTUAL_IMPORT_ERROR is None:
                         opcode=int(opcode, 0),
                         group=int(row.group_key or "0", 0),
                         register=int(row.register_key, 0),
+                        family=artifact_controller_family(self._artifact),
                     )
                     preview = entry.get("local_edit_preview")
                     if isinstance(preview, dict):
@@ -1899,6 +1900,8 @@ if _TEXTUAL_IMPORT_ERROR is None:
                 group=int(selector["group"], 0),
                 register=int(row.register_key, 0),
                 description=description,
+                family=artifact_controller_family(self._artifact),
+                complete_only=True,
             )
             self._editing_row_id = row.row_id
             if choices:
@@ -1962,8 +1965,11 @@ if _TEXTUAL_IMPORT_ERROR is None:
                 except ValueError as retry_exc:
                     self._set_status(f"Edit rejected: {retry_exc}")
                     return None
-            display_selector = dict(
-                opcode=target.opcode, group=target.group, register=target.register
+            display_selector: dict[str, Any] = dict(
+                opcode=target.opcode,
+                group=target.group,
+                register=target.register,
+                family=artifact_controller_family(self._artifact),
             )
             proposed_entry = {
                 key: data
@@ -2304,6 +2310,7 @@ if _TEXTUAL_IMPORT_ERROR is None:
                 group=int(self._selector_for_row(row)["group"], 0),
                 register=int(row.register_key, 0),
                 description=self._effective_description(row),
+                family=artifact_controller_family(self._artifact),
             )
             blocked_choice = next(
                 (
